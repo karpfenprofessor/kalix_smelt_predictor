@@ -2,16 +2,24 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 
 import pandas as pd
+from rasterio.transform import array_bounds
+from shapely.errors import ShapelyError
 
-from kalix.analysis.hypsometry import compute_hypsometry, geometry_bounds
-from kalix.core.models import CatchmentElevation, SeriesSpec
+from kalix.analysis.catchment_geometry import (
+    GEOMETRY_METHOD,
+    LAYER_METHOD,
+    full_catchment_geometry,
+)
+from kalix.analysis.hypsometry import compute_elevation_layers, geometry_bounds
+from kalix.core.models import Catchment, CatchmentElevation, CatchmentMapLayers, SeriesSpec
 from kalix.providers.base import DataProvider, FetchMode, ProviderError, RawPayload
-from kalix.providers.copernicus.dem import DemWindow
+from kalix.providers.copernicus.dem import DemWindow, decode_window
 from kalix.storage import IngestInfo, RawArchive, TimeSeriesStore, sha256_bytes
 
 
@@ -60,6 +68,19 @@ class SeriesReport:
             f"{self.updated} updated; " + "; ".join(parts)
         )
         return text + "".join(f" (note: {note})" for note in self.notes)
+
+
+@dataclass(frozen=True)
+class CatchmentRebuildReport:
+    provider: str
+    station_id: str
+    error: str | None = None
+
+    def summary(self) -> str:
+        prefix = f"{self.provider}:{self.station_id}"
+        if self.error:
+            return f"{prefix}: kept previous catchment data – {self.error}"
+        return f"{prefix}: rebuilt full-resolution boundary, elevation statistics and map bands."
 
 
 class SyncService:
@@ -159,32 +180,43 @@ class SyncService:
                 )
                 return
             self.archive.save(provider.name, result.raw, ".json")
-        except (ProviderError, OSError) as error:
+        except (ProviderError, OSError, ValueError, ShapelyError) as error:
             report.notes.append(f"Catchment geometry not updated: {error}")
             return
         report.notes.extend(result.notes)
-        elevation = self._fetch_elevation(asdict(result.catchment), report)
-        if self.dem_fetch is not None and elevation is None:
+        derived = self._fetch_elevation(asdict(result.catchment), report)
+        if self.dem_fetch is not None and derived is None:
             return
-        self.store.save_catchment_data(result.catchment, elevation)
+        elevation, layers = derived if derived is not None else (None, None)
+        self.store.save_catchment_data(result.catchment, elevation, layers)
         report.notes.append(
             "Catchment boundary and elevation reloaded."
             if elevation is not None
             else "Catchment boundary reloaded; no elevation source configured."
         )
 
-    def _fetch_elevation(self, catchment: dict, report: SeriesReport) -> CatchmentElevation | None:
+    def _fetch_elevation(
+        self, catchment: dict, report: SeriesReport
+    ) -> tuple[CatchmentElevation, CatchmentMapLayers] | None:
         """Download and calculate elevation before replacing any saved catchment data."""
         if self.dem_fetch is None:
             return None
         try:
             window = self.dem_fetch(geometry_bounds(catchment["geometry"]))
             digest, _ = self.archive.save("copernicus", window.raw, ".tif")
-            stats = compute_hypsometry(window.elevation, window.transform, catchment["geometry"])
-        except (ProviderError, OSError, ValueError) as error:
+            return self._derive_elevation(catchment, window, digest)
+        except (ProviderError, OSError, ValueError, ShapelyError) as error:
             report.notes.append(f"Catchment elevation not updated: {error}")
             return None
-        return CatchmentElevation(
+
+    def _derive_elevation(
+        self, catchment: dict, window: DemWindow, digest: str
+    ) -> tuple[CatchmentElevation, CatchmentMapLayers]:
+        stats, bands = compute_elevation_layers(
+            window.elevation, window.transform, catchment["geometry"]
+        )
+        now = self.clock()
+        elevation = CatchmentElevation(
             provider=catchment["provider"],
             station_id=catchment["station_id"],
             band_edges_m=stats.band_edges_m,
@@ -199,8 +231,51 @@ class SyncService:
             source=window.source,
             sha256=digest,
             catchment_sha256=catchment["sha256"],
-            fetched_at=self.clock(),
+            fetched_at=now,
         )
+        layers = CatchmentMapLayers(
+            provider=catchment["provider"],
+            station_id=catchment["station_id"],
+            bands=bands,
+            catchment_sha256=catchment["sha256"],
+            dem_sha256=digest,
+            method=f"{GEOMETRY_METHOD}/{LAYER_METHOD}",
+            created_at=now,
+        )
+        return elevation, layers
+
+    def rebuild_catchments(self) -> list[CatchmentRebuildReport]:
+        """Rebuild from the two archived inputs only; never perform network requests."""
+        elevations = self.store.catchment_elevations()
+        reports = []
+        for key, record in self.store.catchments().items():
+            try:
+                if key not in elevations:
+                    raise ValueError("No saved DEM reference; use Reload all source data.")
+                payload = json.loads(
+                    self.archive.load(f"{record['provider']}/{record['sha256']}.json")
+                )
+                geometry = full_catchment_geometry(payload["features"])
+                previous = elevations[key]
+                raw = self.archive.load(f"copernicus/{previous['sha256']}.tif")
+                data, transform = decode_window(raw)
+                west, south, east, north = array_bounds(*data.shape, transform)
+                gw, gs, ge, gn = geometry_bounds(geometry, padding=0)
+                if gw < west - 1e-9 or gs < south - 1e-9 or ge > east + 1e-9 or gn > north + 1e-9:
+                    raise ValueError(
+                        "Saved DEM does not cover the original boundary; "
+                        "use Reload all source data."
+                    )
+                updated = {**record, "geometry": geometry, "geometry_method": GEOMETRY_METHOD}
+                catchment = Catchment(**updated)
+                window = DemWindow(data, transform, raw, previous["source"])
+                elevation, layers = self._derive_elevation(updated, window, previous["sha256"])
+                self.store.save_catchment_data(catchment, elevation, layers)
+            except (OSError, ValueError, KeyError, RuntimeError, ShapelyError) as error:
+                reports.append(CatchmentRebuildReport(*key, error=str(error)))
+            else:
+                reports.append(CatchmentRebuildReport(*key))
+        return reports
 
     def _ingest(
         self, spec: SeriesSpec, provider: DataProvider, payload: RawPayload

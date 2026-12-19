@@ -21,13 +21,14 @@ import pandas as pd
 from kalix.core.models import (
     Catchment,
     CatchmentElevation,
+    CatchmentMapLayers,
     SeriesMeta,
     SeriesSpec,
     Station,
     validate_observations,
 )
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 
 class StoreLockedError(RuntimeError):
@@ -233,9 +234,22 @@ class TimeSeriesStore:
             )
 
     def save_catchment_data(
-        self, catchment: Catchment, elevation: CatchmentElevation | None
+        self,
+        catchment: Catchment,
+        elevation: CatchmentElevation | None,
+        layers: CatchmentMapLayers | None = None,
     ) -> None:
-        """Replace a catchment and its elevation together, or roll back both."""
+        """Replace boundary, statistics and map layers together, or roll back all."""
+        if layers is not None and (
+            elevation is None
+            or layers.catchment_sha256 != catchment.sha256
+            or layers.dem_sha256 != elevation.sha256
+            or elevation.catchment_sha256 != catchment.sha256
+            or (layers.provider, layers.station_id) != (catchment.provider, catchment.station_id)
+            or (elevation.provider, elevation.station_id)
+            != (catchment.provider, catchment.station_id)
+        ):
+            raise ValueError("Catchment map layers must match the boundary and DEM archives.")
         with self._lock:
             self._con.execute("BEGIN TRANSACTION")
             try:
@@ -248,6 +262,23 @@ class TimeSeriesStore:
                         "WHERE provider = ? AND station_id = ?",
                         [catchment.provider, catchment.station_id],
                     )
+                self._con.execute(
+                    "DELETE FROM station_catchment_maps WHERE provider = ? AND station_id = ?",
+                    [catchment.provider, catchment.station_id],
+                )
+                if layers is not None:
+                    self._con.execute(
+                        "INSERT INTO station_catchment_maps VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        [
+                            layers.provider,
+                            layers.station_id,
+                            json.dumps(layers.bands, separators=(",", ":")),
+                            layers.catchment_sha256,
+                            layers.dem_sha256,
+                            layers.method,
+                            _naive_utc(layers.created_at),
+                        ],
+                    )
                 self._con.execute("COMMIT")
             except Exception:
                 self._con.execute("ROLLBACK")
@@ -257,7 +288,10 @@ class TimeSeriesStore:
         with self._lock:
             self._con.execute(
                 """
-                INSERT OR REPLACE INTO station_catchments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT OR REPLACE INTO station_catchments
+                (provider, station_id, aro_id, name, area_km2, upstream_area_km2,
+                 polygon_count, geometry, source, sha256, fetched_at, geometry_method)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     catchment.provider,
@@ -271,6 +305,7 @@ class TimeSeriesStore:
                     catchment.source,
                     catchment.sha256,
                     _naive_utc(catchment.fetched_at),
+                    catchment.geometry_method,
                 ],
             )
 
@@ -280,6 +315,19 @@ class TimeSeriesStore:
         records = {}
         for row in frame.to_dict("records"):
             row["geometry"] = json.loads(row["geometry"])
+            records[(row["provider"], row["station_id"])] = row
+        return records
+
+    def catchment_maps(self, *, include_geometry: bool = True) -> dict[tuple[str, str], dict]:
+        """Cached map layers; legacy catchments have no entry until rebuilt."""
+        columns = "*" if include_geometry else "* EXCLUDE (bands)"
+        frame = self._query(
+            f"SELECT {columns} FROM station_catchment_maps ORDER BY provider, station_id"
+        )
+        records = {}
+        for row in frame.to_dict("records"):
+            if include_geometry:
+                row["bands"] = json.loads(row["bands"])
             records[(row["provider"], row["station_id"])] = row
         return records
 

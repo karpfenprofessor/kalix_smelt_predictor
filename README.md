@@ -23,6 +23,7 @@ If `uv` is on the `PATH`, it can replace `.\.tools\uv.exe`.
 | `kalix status` | Coverage, sync state, latest fetches |
 | `kalix prepare` | Re-prepare the temperature series (runs automatically after `sync`) |
 | `kalix reparse` | Re-read archived raw data (e.g. after a parser fix) |
+| `kalix rebuild-catchments` | Rebuild catchment boundary, elevation statistics and map bands offline from saved archives |
 | `kalix export out.csv\|out.parquet [--series …] [--start …] [--end …]` | Export a wide daily table |
 | `kalix app [--port 8050]` | Web interface |
 
@@ -46,7 +47,8 @@ DuckDB allows only one writing process: while the app is running, the CLI report
   height, operator, network, active status, observation period, catchment; refresh actions with
   log and fetch history), *Catchment* (station and catchment map on OpenTopoMap with contours
   and hillshade; requires internet; color per category: weather, discharge, mixed; the upstream
-  catchment of discharge stations is shaded) next to the elevation distribution of that catchment
+   catchment of discharge stations is shaded, with a toggle for derived 50 m elevation bands)
+   next to the elevation distribution of that catchment
   (area per 50 m band, hypsometric curve, station heights, min/mean/median/max) and *Quality*
   (per-series coverage/gaps and yearly completeness).
 
@@ -58,7 +60,7 @@ src/kalix/
   providers/   DataProvider protocol + registry; smhi/ (HTTP client, CSV parser, parameter catalog)
   storage/     TimeSeriesStore (DuckDB, schema.sql), RawArchive (raw data, content-addressed)
   sync/        SyncService (incremental, idempotent, transactional)
-  analysis/    snow, snow_scenarios, forcing, coverage, resample – pandas only, no I/O
+  analysis/    time-series and geospatial calculations – pure computation, no I/O
   services.py  use cases for app/CLI (read store + analysis)
   app/         Dash pages; figures.py = pure Plotly builders
   cli.py       console command `kalix`
@@ -94,7 +96,7 @@ discharge: date in Swedish local time).
    `corrected-archive` + `latest-months`, otherwise only `latest-months`. SMHI hydroobs
    offers only `corrected-archive` (reaches up to yesterday) and is fetched every time.
 
-The Data tab has two actions:
+The Data tab has source-sync actions:
 
 - **Sync station data** updates observations and station details and recalculates prepared
   temperatures. Persisted catchment boundaries and elevation data stay untouched, even if
@@ -125,27 +127,54 @@ downloads the real upstream area from SMHI's SVAR 2022 sub-catchments (WFS
 catchment number (`HARO` = the station's catchment number) and upstream area (within 5 % of
 the station's catchment size); a point-in-polygon lookup is not used because gauges sit on
 polygon borders. The catchment is the matching outlet polygon plus every sub-catchment that
-drains into it (`MAINDOWN` links). The full response is archived under `data/raw/smhi/`; the
-database (`station_catchments`) keeps a simplified outline (about 50 m tolerance, outer
-rings only, about 100 KB for Kaalasjärvi) as GeoJSON together with area, polygon count and
-SVAR version. It is fetched only with **Reload all source data**, never during normal sync,
-and is for display only – the snow model does not use it.
+drains into it (`MAINDOWN` links). The full response is archived under
+`data/raw/smhi/<sha256>.json`. Original polygons are dissolved with Shapely into a
+full-resolution GeoJSON MultiPolygon, removing shared internal borders while retaining
+holes and disconnected areas (invalid input geometry is repaired before union).
+The database (`station_catchments`) stores this boundary with area, source polygon count,
+SVAR version and geometry method. No simplification or coordinate rounding is applied.
+It is fetched only with **Reload all source data**, never during normal sync, and is used
+for elevation analysis and mapping – the snow model does not use it.
 Failures or a missing match only add a note to the sync log.
 
-**Catchment elevation** (display only): after the outline is stored, sync reads the
+**Catchment elevation and map bands** (display only): sync reads the
 Copernicus GLO-30 DEM (30 m, COG tiles on AWS Open Data, `copernicus-dem-30m.s3.amazonaws.com`)
 inside the catchment's bounding box, archives that window as a GeoTIFF under
-`data/raw/copernicus/` and masks it with the *stored (simplified)* outline, so band areas
-carry a small edge error. Cells are weighted by `cos(latitude)`; void cells are excluded
-and counted, never filled. `station_catchment_elevation` keeps 50 m band edges and area
-fractions plus min/mean/median/max, linked to the outline by `catchment_sha256`.
-Only **Reload all source data** downloads and recomputes these data. The boundary and elevation
-results are replaced together after success; a failed refresh keeps the last working pair
-and adds a note to the sync log. Needs internet and
-`rasterio`. Data © DLR e.V. and © Airbus Defence and Space GmbH, provided under the
+`data/raw/copernicus/<sha256>.tif`. This rectangular window is masked with the
+full-resolution catchment boundary. The chart and map bands use the same mask: cells whose
+centers fall inside the catchment, weighted by `cos(latitude)` for area statistics.
+Void cells are excluded and counted, never filled. `station_catchment_elevation` keeps
+50 m band edges and area fractions plus min/mean/median/max, linked to the boundary archive
+by `catchment_sha256`. `station_catchment_maps` caches polygonized 50 m band regions,
+clipped to the exact boundary, with both archive hashes and the generation method.
+Each band's hover shows the same cell-area fraction as the chart. The vector shapes are
+a raster-cell representation, not interpolated contours; their clipped geometric areas
+can differ slightly from the cell-center statistics near the boundary. Missing DEM cells
+have no elevation band. No smoothing, simplification or small-patch filtering is applied.
+
+The map shows the catchment perimeter by default; enable **Show 50 m elevation bands** in
+the Catchment tab to display the cached bands. Opening or toggling the map does not read
+the raster or recalculate the polygons.
+
+**Rebuild catchment from saved data** (Catchment tab), or `kalix rebuild-catchments`, upgrades
+existing catchments entirely offline from the archived SMHI JSON and Copernicus GeoTIFF.
+It also recalculates the chart, so map and chart stay consistent. The existing outline and
+chart remain available until a successful rebuild. Missing/corrupt archives, missing DEM
+references or insufficient DEM coverage leave the existing results intact; use
+**Reload all source data** (`kalix sync --archive`) to fetch fresh inputs in those cases.
+Normal station sync never changes catchment results. Schema migration alone does not
+recompute or download anything.
+Rebuilding replaces the legacy outline in place; no separate simplified GeoJSON copy is
+kept in the database. The legacy method label remains only to identify older databases
+that have not been rebuilt yet.
+
+The boundary, elevation statistics and map bands are replaced together in one transaction
+after success; failed processing keeps the last working set and reports the error.
+Source reload needs internet, `rasterio` and `shapely`.
+Data © DLR e.V. and © Airbus Defence and Space GmbH, provided under the
 Copernicus licence.
 
-The schema version is 7. Existing databases are upgraded automatically when opened.
+The schema version is 8. Existing databases are upgraded automatically when opened.
 
 ### Adding a new provider
 

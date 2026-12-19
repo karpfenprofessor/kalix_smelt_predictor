@@ -1,4 +1,4 @@
-"""Catchment geometry: simplification, upstream walk, outlet matching, sync and map."""
+"""Catchment geometry: upstream walk, outlet matching, full-resolution boundary, sync and map."""
 
 import json
 from urllib.parse import parse_qs, urlparse
@@ -6,17 +6,15 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 import pytest
 from conftest import daily_rows, fixture_bytes, hydro_csv
+from shapely import union_all
+from shapely.geometry import shape
 
 from kalix.app import data_page
 from kalix.app.figures import station_map_figure
 from kalix.core.models import SeriesSpec
 from kalix.providers.base import ProviderError
 from kalix.providers.smhi import SmhiProvider
-from kalix.providers.smhi.catchment import (
-    simplified_multipolygon,
-    simplify_ring,
-    upstream_ids,
-)
+from kalix.providers.smhi.catchment import upstream_ids
 from kalix.providers.smhi.client import SmhiClient
 from kalix.storage import RawArchive, TimeSeriesStore
 from kalix.sync import SyncService
@@ -110,54 +108,6 @@ def provider(wfs, clock):
 # -- pure functions --------------------------------------------------------------
 
 
-def test_simplify_ring_drops_collinear_points_and_stays_closed():
-    ring = square(20.0, 67.7)["coordinates"][0]
-    simplified = simplify_ring(ring, tolerance=0.0005)
-    assert len(simplified) < len(ring)
-    assert {tuple(p) for p in simplified} == {
-        (20.0, 67.7),
-        (20.1, 67.7),
-        (20.1, 67.8),
-        (20.0, 67.8),
-    }
-    assert simplify_ring(ring, 0.0005) == simplify_ring(simplified + [simplified[0]], 0.0005)
-
-
-def test_simplify_ring_keeps_features_larger_than_the_tolerance():
-    # A 0.01° spike on a straight edge must survive a 0.0005° tolerance
-    ring = [
-        [0, 60],
-        [0.05, 60],
-        [0.05, 60.01],
-        [0.06, 60],
-        [0.1, 60],
-        [0.1, 60.1],
-        [0, 60.1],
-        [0, 60],
-    ]
-    assert [0.05, 60.01] in simplify_ring(ring, 0.0005)
-    assert [0.05, 60.01] not in simplify_ring(ring, 0.05)
-
-
-def test_simplify_ring_handles_degenerate_input():
-    assert simplify_ring([[1, 2], [3, 4]]) == [[1.0, 2.0], [3.0, 4.0]]
-    long_ring = [[i * 1e-6, 60.0 + (i % 2) * 1e-7] for i in range(5000)]
-    assert len(simplify_ring(long_ring + [long_ring[0]], 0.0005)) < 10  # no recursion limit
-
-
-def test_simplified_multipolygon_keeps_outer_rings_only():
-    hole = [[20.02, 67.72], [20.04, 67.72], [20.04, 67.74], [20.02, 67.72]]
-    polygon = {"type": "Polygon", "coordinates": [*square(20.0, 67.7)["coordinates"], hole]}
-    multi = {"type": "MultiPolygon", "coordinates": [polygon["coordinates"]]}
-    result = simplified_multipolygon(
-        [{"geometry": polygon}, {"geometry": multi}, {"geometry": None}]
-    )
-    assert result["type"] == "MultiPolygon" and len(result["coordinates"]) == 2
-    assert all(len(poly) == 1 for poly in result["coordinates"])
-    with pytest.raises(ProviderError):
-        simplified_multipolygon([{"geometry": None}])
-
-
 def test_upstream_walk_collects_tree_and_survives_cycles():
     ids, area = upstream_ids(ROWS, OUTLET)
     assert set(ids) == {OUTLET, UP1, UP2}
@@ -174,7 +124,7 @@ def test_upstream_walk_collects_tree_and_survives_cycles():
 # -- provider ----------------------------------------------------------------------
 
 
-def test_fetch_catchment_builds_simplified_geometry(provider, wfs):
+def test_fetch_catchment_builds_full_resolution_geometry(provider, wfs):
     result = provider.fetch_catchment("1456", 4000, 1472.5)
     catchment = result.catchment
     assert catchment.aro_id == OUTLET and catchment.name == "Utloppet av Gálásjávri"
@@ -183,7 +133,8 @@ def test_fetch_catchment_builds_simplified_geometry(provider, wfs):
     assert catchment.area_km2 == pytest.approx(90.0)
     assert catchment.source == "SMHI SVAR 2022_1_2, SE1_INT"
     assert len(catchment.geometry["coordinates"]) == 3
-    assert all(len(poly[0]) == 5 for poly in catchment.geometry["coordinates"])  # simplified
+    assert catchment.geometry_method == "full-resolution-v1"
+    assert shape(catchment.geometry).equals(union_all([shape(g) for g in GEOMETRY.values()]))
     assert json.loads(result.raw)["features"] and result.notes == []
     assert wfs.kinds == ["outlet", "rows", "geometry"]
 

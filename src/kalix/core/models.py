@@ -136,9 +136,9 @@ class Station:
 
 @dataclass(frozen=True)
 class Catchment:
-    """Upstream catchment of a river station (display geometry, not used in calculations).
+    """Upstream catchment of a river station (not used by the snow model).
 
-    ``geometry`` is a GeoJSON MultiPolygon (longitude/latitude, simplified); ``area_km2`` and
+    ``geometry`` is a full-resolution dissolved GeoJSON MultiPolygon; ``area_km2`` and
     ``upstream_area_km2`` come from the provider's catchment data.
     """
 
@@ -153,6 +153,7 @@ class Catchment:
     source: str
     sha256: str
     fetched_at: datetime
+    geometry_method: str = "full-resolution-v1"
 
 
 @dataclass(frozen=True)
@@ -178,6 +179,19 @@ class CatchmentElevation:
     sha256: str
     catchment_sha256: str
     fetched_at: datetime
+
+
+@dataclass(frozen=True)
+class CatchmentMapLayers:
+    """Cached elevation polygons tied to both archives and the generation method."""
+
+    provider: str
+    station_id: str
+    bands: dict
+    catchment_sha256: str
+    dem_sha256: str
+    method: str
+    created_at: datetime
 
 
 # Columns every provider's parsed observations must have (in this order).

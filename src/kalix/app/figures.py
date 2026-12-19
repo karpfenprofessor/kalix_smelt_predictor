@@ -262,11 +262,16 @@ def _fit_view(longitudes: Sequence[float], latitudes: Sequence[float]) -> tuple[
     return center, float(np.clip(zoom + MAP_ZOOM_BOOST, 3, 9))
 
 
-def station_map_figure(records: Sequence[dict], catchments: Sequence[dict] = ()) -> go.Figure:
+def station_map_figure(
+    records: Sequence[dict],
+    catchments: Sequence[dict] = (),
+    map_layers: Sequence[dict] = (),
+    show_elevation: bool = False,
+) -> go.Figure:
     """Map of stations with coordinates, one colored legend group per station category.
 
     ``catchments`` (records from ``TimeSeriesStore.catchments``) are drawn as shaded areas
-    under the markers.
+    under the markers. Cached elevation bands are optional; no raster processing occurs here.
     """
     located = [
         record
@@ -278,12 +283,18 @@ def station_map_figure(records: Sequence[dict], catchments: Sequence[dict] = ())
     latitudes = [record["latitude"] for record in located]
     longitudes = [record["longitude"] for record in located]
     figure = go.Figure()
+    band_keys = {(layer["provider"], layer["station_id"]) for layer in map_layers}
     for catchment in catchments:
         points = _geometry_points(catchment["geometry"])
         longitudes += [x for x, _ in points]
         latitudes += [y for _, y in points]
         label = f"Catchment {catchment.get('name') or catchment['station_id']}"
         area = catchment.get("upstream_area_km2")
+        fill = (
+            "rgba(0,0,0,0)"
+            if show_elevation and (catchment["provider"], catchment["station_id"]) in band_keys
+            else CATCHMENT_FILL
+        )
         figure.add_trace(
             go.Choroplethmap(
                 name=f"{label} ({area:,.0f} km²)" if area else label,
@@ -295,10 +306,10 @@ def station_map_figure(records: Sequence[dict], catchments: Sequence[dict] = ())
                 },
                 locations=["area"],
                 z=[1],
-                colorscale=[[0, CATCHMENT_FILL], [1, CATCHMENT_FILL]],
+                colorscale=[[0, fill], [1, fill]],
                 showscale=False,
                 showlegend=True,
-                marker={"line": {"width": 0}},
+                marker={"line": {"width": 1.5, "color": "#24594b"}},
                 hovertext=[
                     f"<b>{label}</b><br>{area:,.0f} km² upstream<br>"
                     f"{catchment.get('polygon_count')} sub-catchments<br>{catchment.get('source')}"
@@ -306,6 +317,57 @@ def station_map_figure(records: Sequence[dict], catchments: Sequence[dict] = ())
                 hoverinfo="text",
             )
         )
+    if show_elevation:
+        all_features = [feature for layer in map_layers for feature in layer["bands"]["features"]]
+        if all_features:
+            low = min(f["properties"]["low_m"] for f in all_features)
+            high = max(f["properties"]["high_m"] for f in all_features)
+            for index, layer in enumerate(map_layers):
+                features = layer["bands"]["features"]
+                figure.add_trace(
+                    go.Choroplethmap(
+                        name="Elevation bands",
+                        geojson=layer["bands"],
+                        locations=[f["id"] for f in features],
+                        z=[
+                            (f["properties"]["low_m"] + f["properties"]["high_m"]) / 2
+                            for f in features
+                        ],
+                        zmin=low,
+                        zmax=high,
+                        colorscale="Viridis",
+                        showscale=index == 0,
+                        colorbar={"title": "Elevation (m)", "thickness": 14},
+                        marker={"line": {"width": 0.3, "color": "rgba(255,255,255,0.4)"}},
+                        hovertext=[
+                            f"{f['properties']['low_m']:.0f}–"
+                            f"{f['properties']['high_m']:.0f} m<br>"
+                            f"{100 * f['properties']['area_fraction']:.1f} % of catchment area"
+                            for f in features
+                        ],
+                        hoverinfo="text",
+                        showlegend=False,
+                    )
+                )
+            # Keep the original catchment perimeter visible above the elevation polygons.
+            for catchment in catchments:
+                geometry = catchment["geometry"]
+                parts = (
+                    [geometry["coordinates"]]
+                    if geometry["type"] == "Polygon"
+                    else geometry["coordinates"]
+                )
+                rings = [ring for polygon in parts for ring in polygon]
+                figure.add_trace(
+                    go.Scattermap(
+                        lat=[v for ring in rings for v in [*(p[1] for p in ring), None]],
+                        lon=[v for ring in rings for v in [*(p[0] for p in ring), None]],
+                        mode="lines",
+                        line={"width": 2, "color": "#24594b"},
+                        hoverinfo="skip",
+                        showlegend=False,
+                    )
+                )
     for category, (label, color) in STATION_CATEGORIES.items():
         group = [record for record in located if record.get("category") == category]
         if not group:
@@ -328,6 +390,7 @@ def station_map_figure(records: Sequence[dict], catchments: Sequence[dict] = ())
         map={"style": "white-bg", "center": center, "zoom": zoom, "layers": [TOPO_LAYER]},
         margin={"l": 0, "r": 0, "t": 0, "b": 0},
         height=380,
+        uirevision="catchment-map",
         showlegend=True,
         legend={"orientation": "h", "y": 1.02, "x": 0},
     )

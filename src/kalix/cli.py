@@ -1,4 +1,4 @@
-"""Command line: ``kalix init | sync | status | reparse | export | app``."""
+"""Command line: ``kalix init | sync | status | reparse | rebuild-catchments | export | app``."""
 
 from __future__ import annotations
 
@@ -88,6 +88,15 @@ def cmd_reparse(context: AppContext, args) -> int:
     return 0 if all(report.status != "failed" for report in reports) else 1
 
 
+def cmd_rebuild_catchments(context: AppContext, _args) -> int:
+    reports = context.sync.rebuild_catchments()
+    if not reports:
+        print("No saved catchments – use kalix sync --archive first.")
+    for report in reports:
+        print(report.summary())
+    return 0 if all(report.error is None for report in reports) else 1
+
+
 def cmd_export(context: AppContext, args) -> int:
     specs = context.catalog.select(_series_keys(args.series))
     frame = context.store.read_frame(specs, args.start, args.end)
@@ -136,6 +145,10 @@ def build_parser() -> argparse.ArgumentParser:
     prepare.add_argument("--to", dest="end", help="Last day kept (default: stored window).")
     reparse = commands.add_parser("reparse", help="Re-apply archived raw payloads.")
     reparse.add_argument("--series", help="Comma-separated aliases or series ids.")
+    commands.add_parser(
+        "rebuild-catchments",
+        help="Rebuild boundary, elevation chart and map bands offline from saved archives.",
+    )
     export = commands.add_parser("export", help="Write a wide daily table (.csv or .parquet).")
     export.add_argument("output")
     export.add_argument("--series", help="Comma-separated aliases or series ids.")
@@ -154,6 +167,7 @@ COMMANDS = {
     "status": cmd_status,
     "prepare": cmd_prepare,
     "reparse": cmd_reparse,
+    "rebuild-catchments": cmd_rebuild_catchments,
     "export": cmd_export,
     "app": cmd_app,
 }
