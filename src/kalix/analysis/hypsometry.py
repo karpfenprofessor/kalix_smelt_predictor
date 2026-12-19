@@ -14,6 +14,8 @@ import numpy as np
 from rasterio.features import geometry_mask
 from rasterio.transform import Affine
 
+from kalix.analysis.catchment_geometry import elevation_band_features
+
 KM_PER_DEGREE = 111.195
 
 
@@ -52,6 +54,29 @@ def compute_hypsometry(
 ) -> Hypsometry:
     """Area-weighted statistics and ``band_m`` wide elevation bands inside ``geometry``."""
     inside = ~geometry_mask([geometry], out_shape=elevation.shape, transform=transform)
+    return _hypsometry(elevation, transform, inside, band_m)
+
+
+def compute_elevation_layers(
+    elevation: np.ndarray, transform: Affine, geometry: dict
+) -> tuple[Hypsometry, dict]:
+    """Build statistics and map bands from one shared full-resolution catchment mask."""
+    inside = ~geometry_mask([geometry], out_shape=elevation.shape, transform=transform)
+    stats = _hypsometry(elevation, transform, inside, 50.0)
+    bands = elevation_band_features(
+        elevation,
+        transform,
+        geometry,
+        inside & np.isfinite(elevation),
+        np.asarray(stats.band_edges_m),
+        stats.area_fractions,
+    )
+    return stats, bands
+
+
+def _hypsometry(
+    elevation: np.ndarray, transform: Affine, inside: np.ndarray, band_m: float
+) -> Hypsometry:
     valid = inside & np.isfinite(elevation)
     void_cells = int((inside & ~np.isfinite(elevation)).sum())
     if not valid.any():

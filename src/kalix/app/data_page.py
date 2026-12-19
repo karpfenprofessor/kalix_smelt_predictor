@@ -108,10 +108,31 @@ def station_rows(records: list[dict]) -> list[dict]:
     ]
 
 
-def refresh_stations(context: AppContext):
+def refresh_stations(context: AppContext, show_elevation: bool = False):
     records = station_records(context)
     catchments = list(context.store.catchments().values())
-    return html_table(station_rows(records)), station_map_figure(records, catchments)
+    layers = list(context.store.catchment_maps().values()) if show_elevation else []
+    return html_table(station_rows(records)), station_map_figure(
+        records, catchments, layers, show_elevation
+    )
+
+
+def map_status(context: AppContext) -> str:
+    catchments = context.store.catchments()
+    layers = context.store.catchment_maps(include_geometry=False)
+    if not catchments:
+        return "No catchment data – use Reload all source data in the Stations tab."
+    missing = sum(key not in layers for key in catchments)
+    if missing:
+        return (
+            f"{missing} catchment(s) have no elevation map bands. Rebuild from saved data "
+            "below, or use Reload all source data if the archives are missing or incomplete. "
+            "The existing outline and chart remain available until a successful rebuild."
+        )
+    return (
+        "50 m bands and chart use the same DEM cells inside the full-resolution SMHI boundary. "
+        "Missing DEM cells are uncolored. Map bands are clipped to the catchment perimeter."
+    )
 
 
 def _station_elevations(records: list[dict]) -> list[dict]:
@@ -282,9 +303,34 @@ def layout(_context: AppContext) -> html.Div:
                                         className="output grow map-wrap",
                                         children=[
                                             html.H3("Station and Catchment map"),
+                                            dcc.Checklist(
+                                                id="data-map-layers",
+                                                options=[
+                                                    {
+                                                        "label": "Show 50 m elevation bands",
+                                                        "value": "elevation",
+                                                    }
+                                                ],
+                                                value=[],
+                                            ),
                                             dcc.Graph(
                                                 id="data-stations-map",
                                                 config={"responsive": True},
+                                            ),
+                                            html.P(id="data-map-status", className="hint"),
+                                            html.Button(
+                                                "Rebuild catchment from saved data",
+                                                id="data-rebuild-catchment",
+                                            ),
+                                            html.P(
+                                                "Offline: rebuild boundary, chart and map bands "
+                                                "from the saved SMHI and Copernicus archives.",
+                                                className="hint",
+                                            ),
+                                            dcc.Loading(
+                                                html.Pre(
+                                                    id="data-catchment-output", className="log"
+                                                )
                                             ),
                                         ],
                                     ),
@@ -333,6 +379,13 @@ def run_sync(context: AppContext, archive: bool) -> str:
     return "\n".join(lines)
 
 
+def run_rebuild_catchments(context: AppContext) -> str:
+    reports = context.sync.rebuild_catchments()
+    return "\n".join(report.summary() for report in reports) or (
+        "No saved catchments – use Reload all source data first."
+    )
+
+
 def refresh(context: AppContext):
     labels = {spec.alias: spec.display_label for spec in context.catalog.series}
     _, yearly = coverage_tables(context)
@@ -342,26 +395,36 @@ def refresh(context: AppContext):
 def register(app: Dash, context: AppContext) -> None:
     @app.callback(
         Output("data-sync-output", "children"),
+        Output("data-catchment-output", "children"),
         Output("data-refresh", "data"),
         Input("data-sync", "n_clicks"),
         Input("data-reload", "n_clicks"),
+        Input("data-rebuild-catchment", "n_clicks"),
         State("data-refresh", "data"),
         prevent_initial_call=True,
         running=[
             (Output("data-sync", "disabled"), True, False),
             (Output("data-reload", "disabled"), True, False),
+            (Output("data-rebuild-catchment", "disabled"), True, False),
         ],
     )
-    def _sync(_clicks, _reload_clicks, counter):
-        return run_sync(context, ctx.triggered_id == "data-reload"), (counter or 0) + 1
+    def _sync(_clicks, _reload_clicks, _rebuild_clicks, counter):
+        if ctx.triggered_id == "data-rebuild-catchment":
+            output = run_rebuild_catchments(context)
+        else:
+            output = run_sync(context, ctx.triggered_id == "data-reload")
+        return output, output, (counter or 0) + 1
 
     @app.callback(
         Output("data-stations", "children"),
         Output("data-stations-map", "figure"),
+        Output("data-map-status", "children"),
         Input("data-refresh", "data"),
+        Input("data-map-layers", "value"),
     )
-    def _stations(_counter):
-        return refresh_stations(context)
+    def _stations(_counter, layers):
+        table, figure = refresh_stations(context, "elevation" in (layers or []))
+        return table, figure, map_status(context)
 
     @app.callback(
         Output("data-catchment-elevation", "figure"),

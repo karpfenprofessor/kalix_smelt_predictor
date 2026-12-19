@@ -6,6 +6,7 @@ import hashlib
 from collections.abc import Callable
 from datetime import UTC, datetime
 
+from kalix.analysis.catchment_geometry import full_catchment_geometry
 from kalix.core.models import Catchment, SeriesMeta, SeriesSpec, Station, parameter_info
 from kalix.providers.base import (
     CatchmentResult,
@@ -28,7 +29,6 @@ from kalix.providers.smhi.catchment import (
     find_outlet,
     geometry_request,
     main_catchment_rows,
-    simplified_multipolygon,
     upstream_ids,
 )
 from kalix.providers.smhi.client import SmhiClient
@@ -134,7 +134,7 @@ class SmhiProvider:
             area_km2=outlet.area_m2 / 1e6,
             upstream_area_km2=outlet.upstream_area_m2 / 1e6,
             polygon_count=len(features),
-            geometry=simplified_multipolygon(features),
+            geometry=full_catchment_geometry(features),
             source=f"SMHI SVAR {outlet.svar_version}, {outlet.district}".replace("  ", " "),
             sha256=hashlib.sha256(raw).hexdigest(),
             fetched_at=self._clock(),

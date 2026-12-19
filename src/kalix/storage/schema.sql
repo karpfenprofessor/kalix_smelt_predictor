@@ -157,8 +157,8 @@ CREATE TABLE IF NOT EXISTS preparation_window (
     prepared_at TIMESTAMP NOT NULL
 );
 
--- Version 6: upstream catchment outline of river stations (display only; simplified
--- GeoJSON MultiPolygon in lon/lat, the full response is archived under data/raw).
+-- Version 6: upstream catchment outline of river stations (GeoJSON MultiPolygon in lon/lat).
+-- Version 8 writes a full-resolution dissolved boundary; original responses stay archived.
 CREATE TABLE IF NOT EXISTS station_catchments (
     provider VARCHAR NOT NULL,
     station_id VARCHAR NOT NULL,
@@ -192,5 +192,20 @@ CREATE TABLE IF NOT EXISTS station_catchment_elevation (
     sha256 VARCHAR NOT NULL,
     catchment_sha256 VARCHAR NOT NULL,
     fetched_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (provider, station_id)
+);
+
+-- Version 8: legacy rows retain their simplified outline until a successful rebuild.
+ALTER TABLE station_catchments
+    ADD COLUMN IF NOT EXISTS geometry_method VARCHAR DEFAULT 'simplified-v1';
+
+CREATE TABLE IF NOT EXISTS station_catchment_maps (
+    provider VARCHAR NOT NULL,
+    station_id VARCHAR NOT NULL,
+    bands JSON NOT NULL,
+    catchment_sha256 VARCHAR NOT NULL,
+    dem_sha256 VARCHAR NOT NULL,
+    method VARCHAR NOT NULL,
+    created_at TIMESTAMP NOT NULL,
     PRIMARY KEY (provider, station_id)
 );

@@ -6,8 +6,8 @@ the station's ``catchmentNumber``) and upstream area (``AREA_UPSTREAM`` ≈ ``ca
 a point-in-polygon lookup does not work because gauges sit on polygon borders. The upstream
 catchment is the outlet polygon plus every polygon that drains into it (``MAINDOWN`` links).
 
-Everything here is pure except ``find_outlet``/``fetch_catchment_geometry``, which only use
-the injected client. The geometry is for display; it is simplified and never used in calculations.
+Request functions only use the injected client. Full-resolution geometry is dissolved in
+``analysis.catchment_geometry`` for elevation statistics and mapping, not for the snow model.
 """
 
 from __future__ import annotations
@@ -25,8 +25,6 @@ DISTRICTS = ("SE1_INT", "SE2_INT", "SE3", "SE4", "SE5_INT")
 
 AREA_TOLERANCE = 0.05  # station catchmentSize vs. SVAR upstream area, relative
 SUM_TOLERANCE = 0.01  # summed polygon areas vs. upstream area, relative
-SIMPLIFY_DEGREES = 0.0005  # about 55 m in latitude
-COORDINATE_DECIMALS = 5
 _ATTRIBUTES = "ARO_UUID,MAINDOWN,NAME,AREA,AREA_UPSTREAM,VERSION_SVAR"
 
 
@@ -137,68 +135,3 @@ def geometry_request(client: SmhiClient, outlet: Outlet, ids: Sequence[str]):
         srsName="EPSG:4326",
     )
     return client.post(wfs_url(outlet.district), params)
-
-
-def simplify_ring(
-    ring: Sequence[Sequence[float]], tolerance: float = SIMPLIFY_DEGREES
-) -> list[list[float]]:
-    """Douglas-Peucker for a closed lon/lat ring; longitude is scaled by cos(latitude).
-
-    Iterative (no recursion limit). The first/last point is kept, the ring stays closed.
-    """
-    points = [(float(x), float(y)) for x, y, *_ in ring]
-    if len(points) > 1 and points[0] == points[-1]:
-        points = points[:-1]
-    if len(points) < 3:
-        return [list(p) for p in points]
-    scale = math.cos(math.radians(sum(p[1] for p in points) / len(points)))
-    # Closed ring as an open polyline (last point repeats the first), split at the point
-    # farthest from the start so both halves are simplified as ordinary polylines.
-    xs = [p[0] * scale for p in points] + [points[0][0] * scale]
-    ys = [p[1] for p in points] + [points[0][1]]
-    n = len(points)
-    split = max(range(1, n), key=lambda i: (xs[i] - xs[0]) ** 2 + (ys[i] - ys[0]) ** 2)
-    keep = {0, split, n}
-    stack = [(0, split), (split, n)]
-    while stack:
-        a, b = stack.pop()
-        if b - a < 2:
-            continue
-        dx, dy = xs[b] - xs[a], ys[b] - ys[a]
-        length = math.hypot(dx, dy)
-        far, far_distance = -1, tolerance
-        for i in range(a + 1, b):
-            if length == 0:
-                distance = math.hypot(xs[i] - xs[a], ys[i] - ys[a])
-            else:
-                distance = abs(dy * (xs[i] - xs[a]) - dx * (ys[i] - ys[a])) / length
-            if distance > far_distance:
-                far, far_distance = i, distance
-        if far >= 0:
-            keep.add(far)
-            stack.append((a, far))
-            stack.append((far, b))
-    kept = [points[i % n] for i in sorted(keep) if i != n]
-    return [[round(x, COORDINATE_DECIMALS), round(y, COORDINATE_DECIMALS)] for x, y in kept]
-
-
-def simplified_multipolygon(features: Iterable[dict], tolerance: float = SIMPLIFY_DEGREES) -> dict:
-    """GeoJSON MultiPolygon of the outer rings of ``features`` (Polygon or MultiPolygon)."""
-    polygons = []
-    for feature in features:
-        geometry = feature.get("geometry")
-        if not geometry:
-            continue
-        if geometry["type"] == "Polygon":
-            parts = [geometry["coordinates"]]
-        elif geometry["type"] == "MultiPolygon":
-            parts = geometry["coordinates"]
-        else:
-            continue
-        for part in parts:
-            ring = simplify_ring(part[0], tolerance)
-            if len(ring) >= 3:
-                polygons.append([ring + [ring[0]]])
-    if not polygons:
-        raise ProviderError("The WFS response contains no polygons.")
-    return {"type": "MultiPolygon", "coordinates": polygons}
