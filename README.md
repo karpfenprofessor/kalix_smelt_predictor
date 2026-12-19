@@ -42,12 +42,13 @@ DuckDB allows only one writing process: while the app is running, the CLI report
 - **SWE model** – set warm-up, display period, zone weights, degree-day factor, phase
   thresholds, scenario grid and temperature source (prepared / raw data). Result: central
   curve, scenario range, per-zone SWE and discharge; download as CSV and JSON (metadata).
-- **Data & Sync** – stations (coordinates, elevation, measuring height, operator, station
-  network, active status, observation period, catchment) as a table and map (OpenTopoMap with contours and hillshade;
-  requires internet; color per category: weather, discharge, mixed; the upstream catchment of
-  discharge stations is shaded), followed by the elevation distribution of that catchment
-  (area per 50 m band, hypsometric curve, station heights, min/mean/median/max), series
-  with coverage and gaps, yearly completeness, fetch history, sync button.
+- **Data & Sync** – three sub-tabs: *Stations* (table with coordinates, elevation, measuring
+  height, operator, network, active status, observation period, catchment; sync button with
+  log and fetch history), *Catchment* (station and catchment map on OpenTopoMap with contours
+  and hillshade; requires internet; color per category: weather, discharge, mixed; the upstream
+  catchment of discharge stations is shaded) next to the elevation distribution of that catchment
+  (area per 50 m band, hypsometric curve, station heights, min/mean/median/max) and *Quality*
+  (per-series coverage/gaps and yearly completeness).
 
 ## Architecture
 

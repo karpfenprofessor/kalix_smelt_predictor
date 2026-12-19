@@ -1,4 +1,9 @@
-"""Data and sync page: catalog, coverage, ingest history, and a sync button."""
+"""Data and sync page: stations, catchment map and elevation, and quality overview.
+
+The page is organised in sub-tabs: "Stations" (sync controls, station table and
+fetch history), "Catchment" (station map next to the catchment elevation) and
+"Quality" (yearly completeness and per-series details).
+"""
 
 from __future__ import annotations
 
@@ -228,30 +233,78 @@ def layout(_context: AppContext) -> html.Div:
     return html.Div(
         className="page single",
         children=[
-            html.Div(
-                className="row",
+            dcc.Tabs(
+                id="data-subtabs",
+                className="subtabs",
+                value="data-stations",
                 children=[
-                    html.Button("Sync now", id="data-sync", className="primary"),
-                    dcc.Checklist(
-                        id="data-archive",
-                        options=[{"label": "Reload checked archive", "value": "archive"}],
-                        value=[],
+                    dcc.Tab(
+                        label="Stations",
+                        value="data-stations",
+                        children=[
+                            html.H3("Stations"),
+                            html.Div(
+                                className="row",
+                                children=[
+                                    html.Button("Sync now", id="data-sync", className="primary"),
+                                    dcc.Checklist(
+                                        id="data-archive",
+                                        options=[
+                                            {"label": "Reload checked archive", "value": "archive"}
+                                        ],
+                                        value=[],
+                                    ),
+                                ],
+                            ),
+                            dcc.Loading(html.Pre(id="data-sync-output", className="log")),
+                            html.Div(id="data-stations"),
+                            html.H3("Fetch history"),
+                            html.Div(id="data-ingests"),
+                        ],
+                    ),
+                    dcc.Tab(
+                        label="Catchment",
+                        value="data-catchment",
+                        children=[
+                            html.Div(
+                                className="row map-row",
+                                style={"align-items": "stretch"},
+                                children=[
+                                    html.Div(
+                                        className="output grow map-wrap",
+                                        children=[
+                                            html.H3("Station and Catchment map"),
+                                            dcc.Graph(
+                                                id="data-stations-map",
+                                                config={"responsive": True},
+                                            ),
+                                        ],
+                                    ),
+                                    html.Div(
+                                        className="output",
+                                        style={"width": "360px"},
+                                        children=[
+                                            html.H3("Catchment information"),
+                                            dcc.Graph(id="data-catchment-elevation"),
+                                            html.Div(id="data-catchment-summary"),
+                                        ],
+                                    ),
+                                ],
+                            ),
+                        ],
+                    ),
+                    dcc.Tab(
+                        label="Quality",
+                        value="data-quality",
+                        children=[
+                            html.H3("Yearly completeness"),
+                            dcc.Graph(id="data-coverage"),
+                            html.H3("Time series"),
+                            html.Div(id="data-series"),
+                        ],
                     ),
                 ],
             ),
-            dcc.Loading(html.Pre(id="data-sync-output", className="log")),
-            html.H3("Stations"),
-            html.Div(id="data-stations"),
-            dcc.Graph(id="data-stations-map"),
-            html.H3("Catchment elevation"),
-            dcc.Graph(id="data-catchment-elevation"),
-            html.Div(id="data-catchment-summary"),
-            html.H3("Time series"),
-            html.Div(id="data-series"),
-            html.H3("Yearly completeness"),
-            dcc.Graph(id="data-coverage"),
-            html.H3("Fetch history"),
-            html.Div(id="data-ingests"),
             dcc.Store(id="data-refresh", data=0),
         ],
     )

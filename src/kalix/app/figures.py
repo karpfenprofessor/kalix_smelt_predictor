@@ -241,7 +241,7 @@ TOPO_LAYER = {
     ),
     "source": ["https://a.tile.opentopomap.org/{z}/{x}/{y}.png"],
 }
-MAP_ZOOM_BOOST = 0.4  # zoom in slightly beyond the plain "fit everything" view
+MAP_ZOOM_BOOST = 1.2  # zoom in beyond the plain "fit everything" view (default view)
 
 
 def _geometry_points(geometry: dict) -> list[tuple[float, float]]:
@@ -259,7 +259,7 @@ def _fit_view(longitudes: Sequence[float], latitudes: Sequence[float]) -> tuple[
     center = {"lat": (south + north) / 2, "lon": (west + east) / 2}
     span = max(east - west, (north - south) * 2, 1e-6)  # longitude degrees are about half as long
     zoom = float(np.clip(np.log2(360 / (span * 1.3)) - 1, 3, 9)) if span > 0.05 else 6.0
-    return center, zoom + MAP_ZOOM_BOOST
+    return center, float(np.clip(zoom + MAP_ZOOM_BOOST, 3, 9))
 
 
 def station_map_figure(records: Sequence[dict], catchments: Sequence[dict] = ()) -> go.Figure:

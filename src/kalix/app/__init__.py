@@ -16,6 +16,10 @@ header h1 { font-size:20px; margin:0; }
 header p { margin:2px 0 0; color:var(--muted); font-size:13px; }
 .page { display:grid; grid-template-columns: 320px 1fr; gap:20px; padding:20px 24px; }
 .page.single { display:block; }
+.subtabs { margin-top:12px; }
+.subtabs .tab { font-size:14px; }
+.map-wrap { display:flex; flex-direction:column; }
+.map-wrap .dash-graph { flex:1 1 auto; min-height:360px; }
 .controls { background:#fff; border:1px solid var(--line); border-radius:8px; padding:14px;
             display:flex; flex-direction:column; gap:6px; font-size:14px; align-self:start; }
 .controls label { font-weight:600; margin-top:8px; }
