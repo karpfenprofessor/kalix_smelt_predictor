@@ -198,6 +198,13 @@ The weights are assumptions, not measured area fractions; the range is not a con
 interval. Not modeled: water retention in snow, refreezing, sublimation, glaciers and
 runoff concentration.
 
+## AI coding agents
+
+OpenCode and Claude Code are both supported. Shared project guidance lives in
+`AGENTS.md` at the project root; `CLAUDE.md` only points to it. Machine-local
+OpenCode settings (AI Hub provider config, formatter, permissions) live in the
+gitignored `opencode.json`, project slash commands in `.opencode/commands/`.
+
 ## Checks
 
 ```powershell

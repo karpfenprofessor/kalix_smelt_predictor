@@ -21,3 +21,7 @@ htmlcov/
 !.env.example
 Thumbs.db
 .DS_Store
+
+# OpenCode (personal provider config, not shared)
+/opencode.json
+opencode.local.json
