@@ -183,8 +183,12 @@ def elevation_service(tmp_path, clock, tiles):
 
 def test_sync_stores_elevation_once_per_outline(elevation_service, tmp_path):
     service = elevation_service
-    report = service.sync([FLOW])[0]
-    assert report.ok and not [n for n in report.notes if "elevation" in n]
+    service.sync([FLOW])
+    assert service.calls == []
+    assert service.store.catchments() == {}
+    assert service.store.catchment_elevations() == {}
+    report = service.sync([FLOW], force_full=True)[0]
+    assert report.ok and report.notes == ["Catchment boundary and elevation reloaded."]
     stored = service.store.catchment_elevations()[("smhi", "1456")]
     catchment = service.store.catchments()[("smhi", "1456")]
     assert stored["catchment_sha256"] == catchment["sha256"]
@@ -212,10 +216,46 @@ def test_dem_failure_only_adds_a_note(tmp_path, clock):
         dem_fetch=failing,
         clock=clock,
     )
-    report = service.sync([FLOW])[0]
+    report = service.sync([FLOW], force_full=True)[0]
     assert report.ok and any("Catchment elevation not updated" in n for n in report.notes)
     assert store.catchment_elevations() == {}
+    assert store.catchments() == {}
     store.close()
+
+
+def test_failed_reload_preserves_previous_boundary_and_elevation(elevation_service, monkeypatch):
+    service = elevation_service
+    service.sync([FLOW], force_full=True)
+    before_boundary = service.store.catchments()
+    before_elevation = service.store.catchment_elevations()
+
+    def failing(_bounds):
+        raise ProviderError("DEM unreachable")
+
+    monkeypatch.setattr(service, "dem_fetch", failing)
+    report = service.sync([FLOW], force_full=True)[0]
+    assert any("DEM unreachable" in note for note in report.notes)
+    assert service.store.catchments() == before_boundary
+    assert service.store.catchment_elevations() == before_elevation
+
+
+def test_catchment_pair_save_rolls_back_on_failure(elevation_service, monkeypatch):
+    from dataclasses import replace
+
+    service = elevation_service
+    service.sync([FLOW], force_full=True)
+    before = service.store.catchments()
+    before_elevation = service.store.catchment_elevations()
+    fresh = service.provider_for(FLOW).fetch_catchment("1456", 4000, 1472.5).catchment
+
+    def failing(_elevation):
+        raise ValueError("save failed")
+
+    monkeypatch.setattr(service.store, "save_catchment_elevation", failing)
+    with pytest.raises(ValueError, match="save failed"):
+        service.store.save_catchment_data(replace(fresh, name="Changed"), object())
+    assert service.store.catchments() == before
+    assert service.store.catchment_elevations() == before_elevation
 
 
 def test_without_dem_source_no_elevation_is_computed(tmp_path, clock):
@@ -223,14 +263,14 @@ def test_without_dem_source_no_elevation_is_computed(tmp_path, clock):
     service = SyncService(
         store, {"smhi": make_provider(Wfs(), clock)}, RawArchive(tmp_path / "raw"), clock=clock
     )
-    assert service.sync([FLOW])[0].notes == []
+    assert service.sync([FLOW], force_full=True)[0].ok
     assert store.catchment_elevations() == {}
     store.close()
 
 
 def test_figure_and_summary_rows(elevation_service):
     service = elevation_service
-    service.sync([FLOW])
+    service.sync([FLOW], force_full=True)
     elevation = service.store.catchment_elevations()[("smhi", "1456")]
     stations = [
         {"name": "Tarfala", "elevation_m": 150.0},
@@ -262,6 +302,6 @@ def test_refresh_elevation_panel_states(elevation_service, project):
     try:
         figure, summary = data_page.refresh_elevation(context)
         assert "No elevation data" in figure.layout.annotations[0].text
-        assert "please sync" in summary.children
+        assert "Reload all source data" in summary.children
     finally:
         context.close()

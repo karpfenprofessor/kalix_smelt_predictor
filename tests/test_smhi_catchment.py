@@ -221,8 +221,10 @@ def service(tmp_path, wfs, clock):
 
 
 def test_sync_stores_catchment_once_and_archives_the_response(service, wfs, tmp_path):
-    report = service.sync([FLOW])[0]
-    assert report.ok and report.notes == []
+    service.sync([FLOW])
+    assert wfs.kinds == [] and service.store.catchments() == {}
+    report = service.sync([FLOW], force_full=True)[0]
+    assert report.ok and any("reloaded" in note for note in report.notes)
     stored = service.store.catchments()[("smhi", "1456")]
     assert stored["polygon_count"] == 3 and stored["geometry"]["type"] == "MultiPolygon"
     assert stored["upstream_area_km2"] == pytest.approx(1476.42)
@@ -236,15 +238,13 @@ def test_sync_stores_catchment_once_and_archives_the_response(service, wfs, tmp_
     assert len(wfs.kinds) == 2 * first_requests  # archive reload refreshes the outline
 
 
-def test_sync_refetches_when_station_size_no_longer_matches(service, wfs):
-    service.sync([FLOW])
+def test_normal_sync_preserves_catchment_even_when_station_size_no_longer_matches(service, wfs):
+    service.sync([FLOW], force_full=True)
     service.store._con.execute("UPDATE station_catchments SET upstream_area_km2 = 900")
     before = len(wfs.kinds)
     service.sync([FLOW])
-    assert len(wfs.kinds) > before
-    assert service.store.catchments()[("smhi", "1456")]["upstream_area_km2"] == pytest.approx(
-        1476.42
-    )
+    assert len(wfs.kinds) == before
+    assert service.store.catchments()[("smhi", "1456")]["upstream_area_km2"] == 900
 
 
 def test_sync_without_match_or_with_errors_only_adds_notes(tmp_path, clock):
@@ -256,7 +256,7 @@ def test_sync_without_match_or_with_errors_only_adds_notes(tmp_path, clock):
         service = SyncService(
             store, {"smhi": make_provider(wfs, clock)}, RawArchive(tmp_path / "raw"), clock=clock
         )
-        report = service.sync([FLOW])[0]
+        report = service.sync([FLOW], force_full=True)[0]
         assert report.ok and any(expected in note for note in report.notes)
         assert store.catchments() == {}
         store.close()
@@ -271,7 +271,7 @@ def test_sync_without_match_or_with_errors_only_adds_notes(tmp_path, clock):
     service = SyncService(
         store, {"smhi": SmhiProvider(client=client, clock=clock)}, RawArchive(tmp_path / "raw")
     )
-    report = service.sync([FLOW])[0]
+    report = service.sync([FLOW], force_full=True)[0]
     assert report.ok and any("Catchment geometry not updated" in note for note in report.notes)
     store.close()
 
@@ -282,7 +282,7 @@ def test_weather_stations_get_no_catchment_request(tmp_path, wfs, clock):
     service = SyncService(
         store, {"smhi": make_provider(wfs, clock)}, RawArchive(tmp_path / "raw"), clock=clock
     )
-    service.sync([weather])
+    service.sync([weather], force_full=True)
     assert wfs.kinds == [] and store.catchments() == {}
     store.close()
 
@@ -331,7 +331,7 @@ def test_refresh_stations_uses_stored_catchments(wfs, clock, project):
     try:
         _, figure = data_page.refresh_stations(context)
         assert "choroplethmap" not in [trace.type for trace in figure.data]
-        context.sync.sync(context.catalog.series)
+        context.sync.sync(context.catalog.series, force_full=True)
         _, figure = data_page.refresh_stations(context)
         assert figure.data[0].type == "choroplethmap"
     finally:

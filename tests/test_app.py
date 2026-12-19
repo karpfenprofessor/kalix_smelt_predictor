@@ -88,6 +88,18 @@ def test_app_builds_layout_with_three_tabs(context):
     assert len(app.callback_map) >= 4
 
 
+def test_data_refresh_actions_are_explicit(context):
+    layout = str(data_page.layout(context))
+    assert "Sync station data" in layout
+    assert "Reload all source data" in layout
+    assert "Keeps existing records" in layout
+    assert "data-archive" not in layout
+    assert "catchment data left untouched" in data_page.run_sync(context, archive=False)
+    app = create_app(context)
+    callback = app.callback_map["..data-sync-output.children...data-refresh.data.."]
+    assert [item["id"] for item in callback["inputs"]] == ["data-sync", "data-reload"]
+
+
 def test_app_layout_is_rebuilt_per_page_load_with_current_window(synced):
     app = create_app(synced)
     assert callable(app.layout)

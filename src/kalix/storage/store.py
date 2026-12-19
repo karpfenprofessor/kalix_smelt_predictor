@@ -232,6 +232,27 @@ class TimeSeriesStore:
                 ],
             )
 
+    def save_catchment_data(
+        self, catchment: Catchment, elevation: CatchmentElevation | None
+    ) -> None:
+        """Replace a catchment and its elevation together, or roll back both."""
+        with self._lock:
+            self._con.execute("BEGIN TRANSACTION")
+            try:
+                self.save_catchment(catchment)
+                if elevation is not None:
+                    self.save_catchment_elevation(elevation)
+                else:
+                    self._con.execute(
+                        "DELETE FROM station_catchment_elevation "
+                        "WHERE provider = ? AND station_id = ?",
+                        [catchment.provider, catchment.station_id],
+                    )
+                self._con.execute("COMMIT")
+            except Exception:
+                self._con.execute("ROLLBACK")
+                raise
+
     def save_catchment(self, catchment: Catchment) -> None:
         with self._lock:
             self._con.execute(

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 
 import pandas as pd
@@ -13,8 +13,6 @@ from kalix.core.models import CatchmentElevation, SeriesSpec
 from kalix.providers.base import DataProvider, FetchMode, ProviderError, RawPayload
 from kalix.providers.copernicus.dem import DemWindow
 from kalix.storage import IngestInfo, RawArchive, TimeSeriesStore, sha256_bytes
-
-CATCHMENT_REFETCH = 0.05  # refetch when the stored outline no longer matches the station size
 
 
 @dataclass
@@ -121,8 +119,8 @@ class SyncService:
         for payload in payloads:
             report.payloads.append(self._ingest(spec, provider, payload))
         self._refresh_station(spec, provider, report)
-        self._refresh_catchment(spec, provider, report, force=force_full)
-        self._refresh_elevation(spec, report, force=force_full)
+        if force_full:
+            self._refresh_catchment(spec, provider, report)
         if mode is FetchMode.FULL and report.ok:
             self.store.mark_full_sync(spec.series_id, self.clock())
         return report
@@ -142,14 +140,9 @@ class SyncService:
         self.store.update_station_details(station)
 
     def _refresh_catchment(
-        self, spec: SeriesSpec, provider: DataProvider, report: SeriesReport, *, force: bool
+        self, spec: SeriesSpec, provider: DataProvider, report: SeriesReport
     ) -> None:
-        """Download the station's catchment outline once; a failure only adds a note.
-
-        Needs the catchment number and size from the station description. The geometry is
-        static, so it is fetched again only on ``force`` (archive reload) or when the
-        station's catchment size changed.
-        """
+        """Explicitly reload catchment sources, keeping the previous pair on failure."""
         fetch_catchment = getattr(provider, "fetch_catchment", None)
         if fetch_catchment is None:
             return
@@ -157,13 +150,6 @@ class SyncService:
         number = station.get("catchment_number") if station else None
         area = station.get("catchment_area_km2") if station else None
         if number is None or area is None or pd.isna(number) or pd.isna(area):
-            return
-        stored = self.store.catchments().get((spec.provider, spec.station_id))
-        if (
-            stored is not None
-            and not force
-            and abs(stored["upstream_area_km2"] - float(area)) <= CATCHMENT_REFETCH * float(area)
-        ):
             return
         try:
             result = fetch_catchment(spec.station_id, int(number), float(area))
@@ -176,49 +162,44 @@ class SyncService:
         except (ProviderError, OSError) as error:
             report.notes.append(f"Catchment geometry not updated: {error}")
             return
-        self.store.save_catchment(result.catchment)
         report.notes.extend(result.notes)
+        elevation = self._fetch_elevation(asdict(result.catchment), report)
+        if self.dem_fetch is not None and elevation is None:
+            return
+        self.store.save_catchment_data(result.catchment, elevation)
+        report.notes.append(
+            "Catchment boundary and elevation reloaded."
+            if elevation is not None
+            else "Catchment boundary reloaded; no elevation source configured."
+        )
 
-    def _refresh_elevation(self, spec: SeriesSpec, report: SeriesReport, *, force: bool) -> None:
-        """Elevation distribution of the stored catchment; a failure only adds a note.
-
-        Computed once per catchment outline (``catchment_sha256``), again on ``force``.
-        Needs a DEM source (``dem_fetch``); without one nothing happens.
-        """
+    def _fetch_elevation(self, catchment: dict, report: SeriesReport) -> CatchmentElevation | None:
+        """Download and calculate elevation before replacing any saved catchment data."""
         if self.dem_fetch is None:
-            return
-        key = (spec.provider, spec.station_id)
-        catchment = self.store.catchments().get(key)
-        if catchment is None:
-            return
-        stored = self.store.catchment_elevations().get(key)
-        if stored is not None and not force and stored["catchment_sha256"] == catchment["sha256"]:
-            return
+            return None
         try:
             window = self.dem_fetch(geometry_bounds(catchment["geometry"]))
             digest, _ = self.archive.save("copernicus", window.raw, ".tif")
             stats = compute_hypsometry(window.elevation, window.transform, catchment["geometry"])
         except (ProviderError, OSError, ValueError) as error:
             report.notes.append(f"Catchment elevation not updated: {error}")
-            return
-        self.store.save_catchment_elevation(
-            CatchmentElevation(
-                provider=spec.provider,
-                station_id=spec.station_id,
-                band_edges_m=stats.band_edges_m,
-                area_fractions=stats.area_fractions,
-                min_m=stats.min_m,
-                mean_m=stats.mean_m,
-                median_m=stats.median_m,
-                max_m=stats.max_m,
-                area_km2=stats.area_km2,
-                cell_count=stats.cell_count,
-                void_cells=stats.void_cells,
-                source=window.source,
-                sha256=digest,
-                catchment_sha256=catchment["sha256"],
-                fetched_at=self.clock(),
-            )
+            return None
+        return CatchmentElevation(
+            provider=catchment["provider"],
+            station_id=catchment["station_id"],
+            band_edges_m=stats.band_edges_m,
+            area_fractions=stats.area_fractions,
+            min_m=stats.min_m,
+            mean_m=stats.mean_m,
+            median_m=stats.median_m,
+            max_m=stats.max_m,
+            area_km2=stats.area_km2,
+            cell_count=stats.cell_count,
+            void_cells=stats.void_cells,
+            source=window.source,
+            sha256=digest,
+            catchment_sha256=catchment["sha256"],
+            fetched_at=self.clock(),
         )
 
     def _ingest(

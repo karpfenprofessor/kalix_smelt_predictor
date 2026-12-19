@@ -19,7 +19,7 @@ If `uv` is on the `PATH`, it can replace `.\.tools\uv.exe`.
 
 | Command | Purpose |
 | --- | --- |
-| `kalix sync [--series a,b] [--archive]` | Fetch new data; `--archive` reloads the checked archive |
+| `kalix sync [--series a,b] [--archive]` | Fetch station data; `--archive` also reloads observation archives, catchment boundaries, and elevation data |
 | `kalix status` | Coverage, sync state, latest fetches |
 | `kalix prepare` | Re-prepare the temperature series (runs automatically after `sync`) |
 | `kalix reparse` | Re-read archived raw data (e.g. after a parser fix) |
@@ -43,7 +43,7 @@ DuckDB allows only one writing process: while the app is running, the CLI report
   thresholds, scenario grid and temperature source (prepared / raw data). Result: central
   curve, scenario range, per-zone SWE and discharge; download as CSV and JSON (metadata).
 - **Data & Sync** – three sub-tabs: *Stations* (table with coordinates, elevation, measuring
-  height, operator, network, active status, observation period, catchment; sync button with
+  height, operator, network, active status, observation period, catchment; refresh actions with
   log and fetch history), *Catchment* (station and catchment map on OpenTopoMap with contours
   and hillshade; requires internet; color per category: weather, discharge, mixed; the upstream
   catchment of discharge stations is shaded) next to the elevation distribution of that catchment
@@ -94,6 +94,16 @@ discharge: date in Swedish local time).
    `corrected-archive` + `latest-months`, otherwise only `latest-months`. SMHI hydroobs
    offers only `corrected-archive` (reaches up to yesterday) and is fetched every time.
 
+The Data tab has two actions:
+
+- **Sync station data** updates observations and station details and recalculates prepared
+  temperatures. Persisted catchment boundaries and elevation data stay untouched, even if
+  missing or station metadata changes. No SMHI catchment or Copernicus requests are made.
+- **Reload all source data** additionally requests the full observation archives and reloads
+  catchment boundaries and elevation data (`kalix sync --archive` in the CLI). Use it to load
+  catchment data initially or retry a failed refresh. This is not a database reset: unchanged
+  observation files are skipped, changes are merged, and existing records are retained.
+
 ### Station data
 
 Station information comes from two sources that do not overwrite each other:
@@ -109,7 +119,7 @@ If the description fails, the data is still stored completely; the sync log then
 "note". Null fields in the response do not overwrite stored values. The description is
 per station; metobs stations with two parameters are queried twice, the last fetch wins.
 
-**Catchment outline** (hydroobs stations with a catchment number and size): the first sync
+**Catchment outline** (hydroobs stations with a catchment number and size): **Reload all source data**
 downloads the real upstream area from SMHI's SVAR 2022 sub-catchments (WFS
 `opendata-view.smhi.se`, one layer per water district). The station is linked by main
 catchment number (`HARO` = the station's catchment number) and upstream area (within 5 % of
@@ -118,8 +128,8 @@ polygon borders. The catchment is the matching outlet polygon plus every sub-cat
 drains into it (`MAINDOWN` links). The full response is archived under `data/raw/smhi/`; the
 database (`station_catchments`) keeps a simplified outline (about 50 m tolerance, outer
 rings only, about 100 KB for Kaalasjärvi) as GeoJSON together with area, polygon count and
-SVAR version. It is fetched once, again with "Reload checked archive" or when the station's
-catchment size no longer matches, and is for display only – the snow model does not use it.
+SVAR version. It is fetched only with **Reload all source data**, never during normal sync,
+and is for display only – the snow model does not use it.
 Failures or a missing match only add a note to the sync log.
 
 **Catchment elevation** (display only): after the outline is stored, sync reads the
@@ -128,8 +138,10 @@ inside the catchment's bounding box, archives that window as a GeoTIFF under
 `data/raw/copernicus/` and masks it with the *stored (simplified)* outline, so band areas
 carry a small edge error. Cells are weighted by `cos(latitude)`; void cells are excluded
 and counted, never filled. `station_catchment_elevation` keeps 50 m band edges and area
-fractions plus min/mean/median/max. It is computed once per outline (`catchment_sha256`) and
-again with "Reload checked archive"; failures only add a note. Needs internet and
+fractions plus min/mean/median/max, linked to the outline by `catchment_sha256`.
+Only **Reload all source data** downloads and recomputes these data. The boundary and elevation
+results are replaced together after success; a failed refresh keeps the last working pair
+and adds a note to the sync log. Needs internet and
 `rasterio`. Data © DLR e.V. and © Airbus Defence and Space GmbH, provided under the
 Copernicus licence.
 

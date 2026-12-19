@@ -8,7 +8,7 @@ fetch history), "Catchment" (station map next to the catchment elevation) and
 from __future__ import annotations
 
 import pandas as pd
-from dash import Dash, Input, Output, State, dcc, html
+from dash import Dash, Input, Output, State, ctx, dcc, html
 
 from kalix.analysis.hypsometry import fraction_above
 from kalix.app.figures import catchment_elevation_figure, coverage_figure, station_map_figure
@@ -153,7 +153,8 @@ def refresh_elevation(context: AppContext):
     stations = _station_elevations(station_records(context))
     if not elevations:
         return catchment_elevation_figure(None), html.Div(
-            "No elevation data – please sync.", className="hint"
+            "No elevation data – use Reload all source data in the Stations tab.",
+            className="hint",
         )
     elevation = elevations[0]
     summary = html.Table(
@@ -246,15 +247,22 @@ def layout(_context: AppContext) -> html.Div:
                             html.Div(
                                 className="row",
                                 children=[
-                                    html.Button("Sync now", id="data-sync", className="primary"),
-                                    dcc.Checklist(
-                                        id="data-archive",
-                                        options=[
-                                            {"label": "Reload checked archive", "value": "archive"}
-                                        ],
-                                        value=[],
+                                    html.Button(
+                                        "Sync station data", id="data-sync", className="primary"
                                     ),
+                                    html.Button("Reload all source data", id="data-reload"),
                                 ],
+                            ),
+                            html.P(
+                                "Sync station data updates observations and station details; "
+                                "saved catchment data stays untouched.",
+                                className="hint",
+                            ),
+                            html.P(
+                                "Reload all source data re-downloads the observation archive, "
+                                "catchment boundary, and elevation data. Keeps existing records. "
+                                "Use it to load missing catchment data or retry a failed refresh.",
+                                className="hint",
                             ),
                             dcc.Loading(html.Pre(id="data-sync-output", className="log")),
                             html.Div(id="data-stations"),
@@ -312,7 +320,12 @@ def layout(_context: AppContext) -> html.Div:
 
 def run_sync(context: AppContext, archive: bool) -> str:
     reports, prepared = sync_and_prepare(context, context.catalog.series, force_full=archive)
-    lines = [report.summary() for report in reports]
+    lines = [
+        "Reload all source data: existing records are retained."
+        if archive
+        else "Sync station data: catchment data left untouched."
+    ]
+    lines += [report.summary() for report in reports]
     inserted = sum(report.inserted for report in reports)
     updated = sum(report.updated for report in reports)
     lines.append(f"Total: {inserted} new, {updated} changed.")
@@ -331,12 +344,16 @@ def register(app: Dash, context: AppContext) -> None:
         Output("data-sync-output", "children"),
         Output("data-refresh", "data"),
         Input("data-sync", "n_clicks"),
-        State("data-archive", "value"),
+        Input("data-reload", "n_clicks"),
         State("data-refresh", "data"),
         prevent_initial_call=True,
+        running=[
+            (Output("data-sync", "disabled"), True, False),
+            (Output("data-reload", "disabled"), True, False),
+        ],
     )
-    def _sync(_clicks, archive, counter):
-        return run_sync(context, bool(archive)), (counter or 0) + 1
+    def _sync(_clicks, _reload_clicks, counter):
+        return run_sync(context, ctx.triggered_id == "data-reload"), (counter or 0) + 1
 
     @app.callback(
         Output("data-stations", "children"),

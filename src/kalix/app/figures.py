@@ -341,7 +341,7 @@ def catchment_elevation_figure(elevation: dict | None, stations: Sequence[dict] 
     (records with ``name`` and ``elevation_m``) are marked as horizontal lines.
     """
     if not elevation:
-        return empty_figure("No elevation data – please sync.")
+        return empty_figure("No elevation data – use Reload all source data.")
     edges = np.asarray(elevation["band_edges_m"], dtype=float)
     fractions = np.asarray(elevation["area_fractions"], dtype=float)
     middles = (edges[:-1] + edges[1:]) / 2

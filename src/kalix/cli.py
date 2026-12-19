@@ -122,7 +122,9 @@ def build_parser() -> argparse.ArgumentParser:
     sync = commands.add_parser("sync", help="Fetch new data for configured series.")
     sync.add_argument("--series", help="Comma-separated aliases or series ids (default: all).")
     sync.add_argument(
-        "--archive", action="store_true", help="Also re-download quality-controlled archives."
+        "--archive",
+        action="store_true",
+        help="Reload observation archives, catchment boundaries, and elevation data; keep records.",
     )
     commands.add_parser("status", help="Show coverage, sync state, and recent ingests.")
     prepare = commands.add_parser(
