@@ -285,6 +285,7 @@ def test_refresh_stations_uses_stored_catchments(wfs, clock, project):
         context.sync.sync(context.catalog.series, force_full=True)
         _, figure = data_page.refresh_stations(context)
         assert figure.data[0].type == "choroplethmap"
+        assert len(figure.layout.updatemenus[0].buttons) == 2
     finally:
         context.close()
 
@@ -294,3 +295,73 @@ def test_station_map_uses_opentopomap():
     figure = station_map_figure(records)
     assert figure.layout.map.style == "white-bg"
     assert "opentopomap.org" in figure.layout.map.layers[0].source[0]
+
+
+def test_station_marker_colors():
+    records = [
+        _record("Weather", "1", 67.7, 20.0, "weather"),
+        _record("Discharge", "2", 67.8, 20.1, "river"),
+    ]
+    figure = station_map_figure(records)
+    assert {trace.name: trace.marker.color for trace in figure.data} == {
+        "Weather station": "#d62728",
+        "Discharge station": "#9467bd",
+    }
+
+
+def test_elevation_toggle_keeps_map_sizing_and_view():
+    records = [_record("Kaalasjärvi", "1456", 67.7, 20.0, "river")]
+    layers = [
+        {
+            "provider": "smhi",
+            "station_id": "1456",
+            "bands": {
+                "type": "FeatureCollection",
+                "features": [
+                    {
+                        "type": "Feature",
+                        "id": "band-0",
+                        "geometry": square(20.0, 67.7),
+                        "properties": {"low_m": 0, "high_m": 50, "area_fraction": 1.0},
+                    }
+                ],
+            },
+        }
+    ]
+    catchments = [
+        {
+            "provider": "smhi",
+            "station_id": "1456",
+            "upstream_area_km2": 1,
+            "polygon_count": 1,
+            "geometry": square(20.0, 67.7),
+        }
+    ]
+    plain = station_map_figure(records, catchments, layers)
+    bands = station_map_figure(records, catchments, layers, show_elevation=True)
+    assert bands.data[1].showscale
+    assert bands.data[1].colorbar.xanchor == "left"
+    for figure in (plain, bands):
+        assert figure.layout.height is None
+        assert figure.layout.width is None
+        assert figure.layout.autosize is True
+        assert figure.layout.margin.autoexpand is False
+    assert plain.layout.margin == bands.layout.margin
+    assert plain.layout.map == bands.layout.map
+    assert plain.layout.uirevision == bands.layout.uirevision
+    menu = plain.layout.updatemenus[0]
+    assert menu.type == "dropdown"
+    assert menu.x == 1 and menu.xanchor == "right"
+    assert menu.active == 0
+    assert bands.layout.updatemenus[0].active == 1
+    assert [button.label for button in menu.buttons] == [
+        "OpenTopoMap with catchment area",
+        "OpenTopoMap with catchment height bands",
+    ]
+    assert all(button.method == "restyle" for button in menu.buttons)
+    area_mask = menu.buttons[0].args[0]["visible"]
+    band_mask = menu.buttons[1].args[0]["visible"]
+    assert list(area_mask) == [True, False, True, True]
+    assert list(band_mask) == [False, True, True, True]
+    assert [trace.visible is not False for trace in plain.data] == list(area_mask)
+    assert [trace.visible is not False for trace in bands.data] == list(band_mask)

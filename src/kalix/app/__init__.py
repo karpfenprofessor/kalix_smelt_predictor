@@ -19,7 +19,9 @@ header p { margin:2px 0 0; color:var(--muted); font-size:13px; }
 .subtabs { margin-top:12px; }
 .subtabs .tab { font-size:14px; }
 .map-wrap { display:flex; flex-direction:column; }
-.map-wrap .dash-graph { flex:1 1 auto; min-height:360px; }
+.map-canvas { position:relative; display:flex; flex:1 0 380px; min-height:380px; min-width:0; }
+.map-canvas .dash-graph { flex:1; min-height:380px; min-width:0; width:100%; }
+#data-catchment-output:empty { display:none; }
 .controls { background:#fff; border:1px solid var(--line); border-radius:8px; padding:14px;
             display:flex; flex-direction:column; gap:6px; font-size:14px; align-self:start; }
 .controls label { font-weight:600; margin-top:8px; }
