@@ -32,8 +32,9 @@ DuckDB allows only one writing process: while the app is running, the CLI report
 
 ## Interface
 
-- **Chart Viewer** – choose series and period, plus winter presets (each 1 September to
-  31 July of the following year: the current or upcoming winter and the five before it).
+- **Chart Viewer** – two sub-tabs: *Source Data* contains the existing chart controls;
+  *Models* is empty for now. In *Source Data*, choose series and period, plus winter presets
+  (each 1 August to 31 July of the following year: the current winter and the five before it).
   One chart per unit; gaps stay visible as breaks; the original quality code is shown in
   the tooltip. Only prepared data is shown (period and prepared temperatures from the data
   preparation); the "Full prepared period" button sets the period to the stored window.

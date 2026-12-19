@@ -19,15 +19,15 @@ WINTERS = 5
 @dataclass(frozen=True)
 class WinterPreset:
     label: str
-    start: str  # ISO date: 1 September
+    start: str  # ISO date: 1 August
     end: str  # ISO date: 31 July of the following year
 
 
 def winter_presets(today: date | None = None, count: int = WINTERS) -> list[WinterPreset]:
-    """The current winter (possibly still building up), then the ``count`` before it.
+    """The current winter, then the ``count`` before it.
 
-    A winter runs 1 Sep – 31 Jul. From August on, the winter starting that September is
-    the current one; before August it is the winter that started last September.
+    A winter runs 1 Aug – 31 Jul. From August on, the winter starting that August is
+    the current one; before August it is the winter that started last August.
     Newest first; the current winter is labeled "(current)" while it is running.
     """
     today = today or date.today()
@@ -35,7 +35,7 @@ def winter_presets(today: date | None = None, count: int = WINTERS) -> list[Wint
     presets = []
     for start_year in range(current, current - count - 1, -1):
         end_year = start_year + 1
-        start, end = date(start_year, 9, 1), date(end_year, 7, 31)
+        start, end = date(start_year, 8, 1), date(end_year, 7, 31)
         running = start <= today <= end and start_year == current
         presets.append(
             WinterPreset(

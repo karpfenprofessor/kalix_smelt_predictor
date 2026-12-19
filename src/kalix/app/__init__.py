@@ -76,7 +76,21 @@ def create_app(context: AppContext) -> Dash:
                     value="viewer",
                     children=[
                         dcc.Tab(
-                            label="Chart Viewer", value="viewer", children=viewer.layout(context)
+                            label="Chart Viewer",
+                            value="viewer",
+                            children=dcc.Tabs(
+                                id="viewer-subtabs",
+                                className="subtabs",
+                                value="source-data",
+                                children=[
+                                    dcc.Tab(
+                                        label="Source Data",
+                                        value="source-data",
+                                        children=viewer.layout(context),
+                                    ),
+                                    dcc.Tab(label="Models", value="models", children=[]),
+                                ],
+                            ),
                         ),
                         dcc.Tab(
                             label="SWE model", value="snow", children=snow_page.layout(context)
