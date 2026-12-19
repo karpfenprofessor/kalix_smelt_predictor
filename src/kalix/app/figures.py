@@ -212,8 +212,8 @@ def coverage_figure(yearly: pd.DataFrame, labels: dict[str, str]) -> go.Figure:
 
 STATION_CATEGORIES = {
     # category: (legend label, marker color)
-    "weather": ("Weather station", PALETTE[0]),
-    "river": ("Discharge station", DISCHARGE_COLOR),
+    "weather": ("Weather station", "#d62728"),
+    "river": ("Discharge station", "#9467bd"),
     "mixed": ("Weather and discharge station", PALETTE[3]),
 }
 
@@ -283,18 +283,21 @@ def station_map_figure(
     latitudes = [record["latitude"] for record in located]
     longitudes = [record["longitude"] for record in located]
     figure = go.Figure()
-    band_keys = {(layer["provider"], layer["station_id"]) for layer in map_layers}
+    band_keys = {
+        (layer["provider"], layer["station_id"])
+        for layer in map_layers
+        if layer["bands"]["features"]
+    }
+    area_indices = []
+    band_indices = []
     for catchment in catchments:
         points = _geometry_points(catchment["geometry"])
         longitudes += [x for x, _ in points]
         latitudes += [y for _, y in points]
         label = f"Catchment {catchment.get('name') or catchment['station_id']}"
         area = catchment.get("upstream_area_km2")
-        fill = (
-            "rgba(0,0,0,0)"
-            if show_elevation and (catchment["provider"], catchment["station_id"]) in band_keys
-            else CATCHMENT_FILL
-        )
+        has_bands = (catchment.get("provider"), catchment["station_id"]) in band_keys
+        area_indices.append((len(figure.data), has_bands))
         figure.add_trace(
             go.Choroplethmap(
                 name=f"{label} ({area:,.0f} km²)" if area else label,
@@ -306,7 +309,8 @@ def station_map_figure(
                 },
                 locations=["area"],
                 z=[1],
-                colorscale=[[0, fill], [1, fill]],
+                colorscale=[[0, CATCHMENT_FILL], [1, CATCHMENT_FILL]],
+                visible=not (show_elevation and has_bands),
                 showscale=False,
                 showlegend=True,
                 marker={"line": {"width": 1.5, "color": "#24594b"}},
@@ -317,13 +321,17 @@ def station_map_figure(
                 hoverinfo="text",
             )
         )
-    if show_elevation:
+    if map_layers:
         all_features = [feature for layer in map_layers for feature in layer["bands"]["features"]]
         if all_features:
             low = min(f["properties"]["low_m"] for f in all_features)
             high = max(f["properties"]["high_m"] for f in all_features)
-            for index, layer in enumerate(map_layers):
+            for layer in map_layers:
                 features = layer["bands"]["features"]
+                if not features:
+                    continue
+                first_band = not band_indices
+                band_indices.append(len(figure.data))
                 figure.add_trace(
                     go.Choroplethmap(
                         name="Elevation bands",
@@ -336,8 +344,14 @@ def station_map_figure(
                         zmin=low,
                         zmax=high,
                         colorscale="Viridis",
-                        showscale=index == 0,
-                        colorbar={"title": "Elevation (m)", "thickness": 14},
+                        showscale=first_band,
+                        visible=show_elevation,
+                        colorbar={
+                            "title": {"text": "Elevation (m)", "side": "right"},
+                            "thickness": 14,
+                            "x": 1.02,
+                            "xanchor": "left",
+                        },
                         marker={"line": {"width": 0.3, "color": "rgba(255,255,255,0.4)"}},
                         hovertext=[
                             f"{f['properties']['low_m']:.0f}–"
@@ -386,13 +400,46 @@ def station_map_figure(
             )
         )
     center, zoom = _fit_view(longitudes, latitudes)
+    area_visibility = [index not in band_indices for index in range(len(figure.data))]
+    band_visibility = [True] * len(figure.data)
+    for index, has_bands in area_indices:
+        band_visibility[index] = not has_bands
     figure.update_layout(
-        map={"style": "white-bg", "center": center, "zoom": zoom, "layers": [TOPO_LAYER]},
-        margin={"l": 0, "r": 0, "t": 0, "b": 0},
-        height=380,
+        map={
+            "style": "white-bg",
+            "center": center,
+            "zoom": zoom,
+            "layers": [TOPO_LAYER],
+        },
+        # Reserve the same legend/color-scale space with or without elevation bands.
+        # CSS owns the graph height; a figure update must not reset its flex sizing.
+        margin={"l": 0, "r": 110, "t": 45, "b": 0, "autoexpand": False},
+        autosize=True,
         uirevision="catchment-map",
         showlegend=True,
         legend={"orientation": "h", "y": 1.02, "x": 0},
+        updatemenus=[
+            {
+                "type": "dropdown",
+                "x": 1,
+                "y": 0.98,
+                "xanchor": "right",
+                "yanchor": "top",
+                "active": 1 if show_elevation else 0,
+                "buttons": [
+                    {
+                        "label": "OpenTopoMap with catchment area",
+                        "method": "restyle",
+                        "args": [{"visible": area_visibility}],
+                    },
+                    {
+                        "label": "OpenTopoMap with catchment height bands",
+                        "method": "restyle",
+                        "args": [{"visible": band_visibility}],
+                    },
+                ],
+            }
+        ],
     )
     return figure
 

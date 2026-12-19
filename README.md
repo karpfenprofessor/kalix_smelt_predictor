@@ -152,9 +152,12 @@ a raster-cell representation, not interpolated contours; their clipped geometric
 can differ slightly from the cell-center statistics near the boundary. Missing DEM cells
 have no elevation band. No smoothing, simplification or small-patch filtering is applied.
 
-The map shows the catchment perimeter by default; enable **Show 50 m elevation bands** in
-the Catchment tab to display the cached bands. Opening or toggling the map does not read
-the raster or recalculate the polygons.
+The map uses OpenTopoMap. Its native Plotly dropdown at the top right offers
+**OpenTopoMap with catchment area** (default) and **OpenTopoMap with catchment height bands**.
+Weather stations are red and discharge stations purple. Both views keep the catchment
+perimeter and station markers visible. Catchments without cached bands retain their
+area shading. Switching views happens locally and preserves the map view; it does not
+read the raster or recalculate the polygons.
 
 **Rebuild catchment from saved data** (Catchment tab), or `kalix rebuild-catchments`, upgrades
 existing catchments entirely offline from the archived SMHI JSON and Copernicus GeoTIFF.

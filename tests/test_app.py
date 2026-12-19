@@ -96,8 +96,43 @@ def test_data_refresh_actions_are_explicit(context):
     assert "data-archive" not in layout
     assert "catchment data left untouched" in data_page.run_sync(context, archive=False)
     app = create_app(context)
-    callback = app.callback_map["..data-sync-output.children...data-refresh.data.."]
-    assert [item["id"] for item in callback["inputs"]] == ["data-sync", "data-reload"]
+    callback = app.callback_map[
+        "..data-sync-output.children...data-catchment-output.children...data-refresh.data.."
+    ]
+    assert [item["id"] for item in callback["inputs"]] == [
+        "data-sync",
+        "data-reload",
+        "data-rebuild-catchment",
+    ]
+
+
+def test_catchment_map_is_responsive_and_empty_log_is_hidden(context):
+    from kalix.app import CSS
+
+    def components(component):
+        yield component
+        children = getattr(component, "children", None)
+        if children is not None:
+            for child in children if isinstance(children, (list, tuple)) else [children]:
+                yield from components(child)
+
+    by_id = {
+        component.id: component
+        for component in components(data_page.layout(context))
+        if getattr(component, "id", None)
+    }
+    assert by_id["data-stations-map"].responsive is True
+    assert "data-map-base" not in by_id
+    assert "data-map-layers" not in by_id
+    app = create_app(context)
+    callback = app.callback_map[
+        "..data-stations.children...data-stations-map.figure...data-map-status.children.."
+    ]
+    assert [item["id"] for item in callback["inputs"]] == [
+        "data-refresh",
+    ]
+    assert by_id["data-catchment-output"].children is None
+    assert "#data-catchment-output:empty { display:none; }" in CSS
 
 
 def test_app_layout_is_rebuilt_per_page_load_with_current_window(synced):

@@ -108,13 +108,11 @@ def station_rows(records: list[dict]) -> list[dict]:
     ]
 
 
-def refresh_stations(context: AppContext, show_elevation: bool = False):
+def refresh_stations(context: AppContext):
     records = station_records(context)
     catchments = list(context.store.catchments().values())
-    layers = list(context.store.catchment_maps().values()) if show_elevation else []
-    return html_table(station_rows(records)), station_map_figure(
-        records, catchments, layers, show_elevation
-    )
+    layers = list(context.store.catchment_maps().values())
+    return html_table(station_rows(records)), station_map_figure(records, catchments, layers)
 
 
 def map_status(context: AppContext) -> str:
@@ -303,19 +301,14 @@ def layout(_context: AppContext) -> html.Div:
                                         className="output grow map-wrap",
                                         children=[
                                             html.H3("Station and Catchment map"),
-                                            dcc.Checklist(
-                                                id="data-map-layers",
-                                                options=[
-                                                    {
-                                                        "label": "Show 50 m elevation bands",
-                                                        "value": "elevation",
-                                                    }
+                                            html.Div(
+                                                className="map-canvas",
+                                                children=[
+                                                    dcc.Graph(
+                                                        id="data-stations-map",
+                                                        responsive=True,
+                                                    ),
                                                 ],
-                                                value=[],
-                                            ),
-                                            dcc.Graph(
-                                                id="data-stations-map",
-                                                config={"responsive": True},
                                             ),
                                             html.P(id="data-map-status", className="hint"),
                                             html.Button(
@@ -420,10 +413,9 @@ def register(app: Dash, context: AppContext) -> None:
         Output("data-stations-map", "figure"),
         Output("data-map-status", "children"),
         Input("data-refresh", "data"),
-        Input("data-map-layers", "value"),
     )
-    def _stations(_counter, layers):
-        table, figure = refresh_stations(context, "elevation" in (layers or []))
+    def _stations(_counter):
+        table, figure = refresh_stations(context)
         return table, figure, map_status(context)
 
     @app.callback(
