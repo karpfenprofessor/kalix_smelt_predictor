@@ -131,6 +131,51 @@ def test_models_swe_refreshes_after_snowpack_recalculation(context):
     assert {"id": "snow-run-status", "property": "children"} in callback["inputs"]
     assert {"id": "models-period", "property": "start_date"} in callback["inputs"]
     assert {"id": "models-period", "property": "end_date"} in callback["inputs"]
+    assert {"id": "data-refresh", "property": "data"} in callback["inputs"]
+
+
+@pytest.mark.parametrize("matching_catchment", [True, False])
+def test_models_discharge_reads_raw_observations_with_gaps(
+    prepared_context, monkeypatch, matching_catchment
+):
+    context, _ = prepared_context
+    run = recalculate_snowpack(context, SnowParameters())
+    if not matching_catchment:
+        run["catchment"] = "smhi:another-station"
+        context.store.replace_snowpack(
+            context.store.read_snowpack(per_band=True),
+            context.store.read_snowpack(),
+            run,
+        )
+    context.store.write_window("2024-01-01", "2024-01-31")
+    observed = pd.DataFrame(
+        {"kaalasjarvi_discharge_m3_s": [20.0, np.nan, 30.0]},
+        index=pd.date_range("2023-08-01", periods=3),
+    )
+    reads = []
+
+    def read_observed(specs, start, end):
+        reads.append((specs, start, end))
+        return observed
+
+    monkeypatch.setattr(context.store, "read_frame", read_observed)
+    figure = models_page.update_swe(context, "2023-07-31", "2023-08-04")
+    if matching_catchment:
+        assert len(figure.data) == 4
+        discharge = figure.data[-1]
+        assert discharge.yaxis == "y3"
+        assert list(discharge.y[1:4:2]) == [20, 30]
+        assert pd.isna(discharge.y[0])
+        assert pd.isna(discharge.y[2])
+        assert pd.isna(discharge.y[-1])
+        specs, start, end = reads[0]
+        assert specs == [context.catalog.by_alias(context.catalog.snow.discharge)]
+        assert start == pd.Timestamp("2023-07-31")
+        assert end == pd.Timestamp("2023-08-04")
+    else:
+        assert len(figure.data) == 3
+        assert not reads
+    assert context.store.snowpack_run() == run
 
 
 def test_atomic_rollback_and_date_filter(prepared_context):

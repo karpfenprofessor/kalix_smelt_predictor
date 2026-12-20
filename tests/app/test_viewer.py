@@ -107,6 +107,36 @@ def test_gap_figure_without_data_is_empty():
     assert not figure.data
 
 
+def test_catchment_swe_discharge_uses_a_hidden_independent_axis():
+    index = pd.date_range("2024-01-01", periods=3)
+    frame = pd.DataFrame(
+        {
+            "swe_mm": [30, 25, 20],
+            "rain_mm": [2, 3, 0],
+            "melt_mm": [0, 5, 1],
+            "liquid_water_input_mm": [2, 8, 1],
+            "discharge_m3_s": [20, None, 30],
+        },
+        index=index,
+    )
+    figure = catchment_swe_figure(frame, discharge_label="Kaalasjärvi")
+    swe, rain, melt, discharge = figure.data
+    assert discharge.name == "Observed discharge — Kaalasjärvi"
+    assert discharge.type == "scatter" and discharge.mode == "lines"
+    assert discharge.yaxis == "y3" and discharge.xaxis in (None, "x")
+    assert list(discharge.y[::2]) == [20, 30]
+    assert pd.isna(discharge.y[1]) and discharge.connectgaps is False
+    assert "m³/s" in discharge.hovertemplate
+    assert discharge.zorder > swe.zorder
+    assert figure.layout.yaxis3.visible is False
+    assert figure.layout.yaxis3.overlaying == "y"
+    assert figure.layout.yaxis3.rangemode == "tozero"
+    assert rain.yaxis == melt.yaxis == "y2"
+    assert figure.layout.yaxis2.title.text == "Rain + snowmelt [mm/day]"
+    assert figure.layout.hovermode == "x unified"
+    assert len(catchment_swe_figure(frame.assign(discharge_m3_s=float("nan"))).data) == 3
+
+
 def test_heatmap_day_maps_leap_axis_to_calendar_day():
     # Day 61 maps to March 1 in both years; February 29 is valid only in a leap year.
     assert prep_page.heatmap_day({"points": [{"x": 61, "y": 2023}]}) == pd.Timestamp("2023-03-01")

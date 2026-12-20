@@ -27,8 +27,11 @@ While the app is running, use **Data & Sync** for updates: DuckDB allows one wri
   **Models** shows the saved **Catchment SWE (modeled)** curve below the band-temperature
   chart, in mm water equivalent on the left axis. Stacked daily rain and snowmelt bars use
   the right axis (mm/day); their total is liquid water input. Hover shows each component and
-  the total. Discharge and snowfall are not included. The chart follows the
-  shared date controls. Browsing never recalculates; dates outside the saved run stay blank.
+  the total. Observed station discharge is a separate line on an independent hidden scale;
+  hover shows m³/s. Compare timing rather than line/bar heights. Missing discharge stays
+  blank; no filling or recalculation is performed. Snowfall is not included. The chart follows
+  the shared date controls. Browsing never recalculates; modeled values outside the saved run
+  stay blank.
 - **Data preparation:** Choose a date window, inspect temperature gaps and how they were filled,
   and review model error from leave-one-year-out validation.
 - **Catchment Snowpack:** Configure a degree-day snow model for the prepared elevation bands.

@@ -172,8 +172,8 @@ def timeseries_figure(
     return figure
 
 
-def catchment_swe_figure(frame: pd.DataFrame) -> go.Figure:
-    """Saved catchment SWE and stacked daily rain/melt, without discharge or snowfall."""
+def catchment_swe_figure(frame: pd.DataFrame, *, discharge_label: str | None = None) -> go.Figure:
+    """Saved SWE and rain/melt with optional observed discharge on a hidden scale."""
     if frame.empty or frame["swe_mm"].isna().all():
         return empty_figure("No saved snowpack data in the selected period.")
     figure = make_subplots(specs=[[{"secondary_y": True}]])
@@ -213,6 +213,30 @@ def catchment_swe_figure(frame: pd.DataFrame) -> go.Figure:
                 ),
             ),
             secondary_y=True,
+        )
+    if "discharge_m3_s" in frame and frame["discharge_m3_s"].notna().any():
+        figure.add_trace(
+            go.Scatter(
+                x=frame.index,
+                y=frame["discharge_m3_s"],
+                name=f"Observed discharge — {discharge_label or 'station'}",
+                mode="lines",
+                line={"color": "#7c3aed", "width": 2},
+                connectgaps=False,
+                zorder=2,
+                yaxis="y3",
+                hovertemplate="Observed discharge: %{y:.1f} m³/s<extra>%{fullData.name}</extra>",
+            )
+        )
+        figure.update_layout(
+            yaxis3={
+                "overlaying": "y",
+                "anchor": "x",
+                "side": "right",
+                "visible": False,
+                "showgrid": False,
+                "rangemode": "tozero",
+            }
         )
     figure.update_layout(
         template="plotly_white",

@@ -6,7 +6,7 @@ from dash import Dash, Input, Output, dcc, html
 from kalix.app.figures import band_temperature_figure, catchment_swe_figure, empty_figure
 from kalix.app.viewer import full_range, winter_presets
 from kalix.context import AppContext
-from kalix.services import band_temperature_frame
+from kalix.services import band_temperature_frame, snowpack_frame
 
 
 def update_band_temperatures(context: AppContext, start=None, end=None):
@@ -21,9 +21,8 @@ def update_swe(context: AppContext, start=None, end=None):
         return empty_figure("Calculate snowpack in the Catchment Snowpack tab first.")
     first = pd.Timestamp(start or run["start"])
     last = pd.Timestamp(end or run["end"])
-    frame = context.store.read_snowpack(start, end).set_index("label_date")
-    frame = frame.reindex(pd.date_range(first, last, name="date"))
-    return catchment_swe_figure(frame)
+    frame, discharge_label = snowpack_frame(context, first, last)
+    return catchment_swe_figure(frame, discharge_label=discharge_label)
 
 
 def layout(context: AppContext):
@@ -77,8 +76,11 @@ def layout(context: AppContext):
                         "SWE is the modeled, area-weighted catchment snow water equivalent. "
                         "Daily bars stack rain and snowmelt on the right axis (mm/day); "
                         "their total is liquid water input. "
+                        "Observed station discharge uses an independent hidden scale; "
+                        "hover for m³/s. Compare timing, not heights, with rain/melt. "
                         "This chart uses the latest saved snowpack run; dates outside that "
-                        "run remain blank. Recalculate in Catchment Snowpack to update it.",
+                        "run have no modeled values. Recalculate in Catchment Snowpack "
+                        "to update it.",
                         className="hint",
                     ),
                     dcc.Loading(dcc.Graph(id="models-swe")),
@@ -105,6 +107,7 @@ def register(app: Dash, context: AppContext) -> None:
         Input("models-period", "end_date"),
         Input("viewer-subtabs", "value"),
         Input("snow-run-status", "children"),
+        Input("data-refresh", "data"),
     )
-    def _swe(start, end, _tab, _run):
+    def _swe(start, end, _tab, _run, _refresh):
         return update_swe(context, start, end)

@@ -543,6 +543,11 @@ def snowpack_winters(context: AppContext) -> list[int]:
 def snowpack_winter_frame(context: AppContext, year: int) -> tuple[pd.DataFrame, str | None]:
     """Saved SWE plus observed discharge, independent of the current preparation window."""
     start, end = pd.Timestamp(year, 8, 1), pd.Timestamp(year + 1, 7, 31)
+    return snowpack_frame(context, start, end)
+
+
+def snowpack_frame(context: AppContext, start, end) -> tuple[pd.DataFrame, str | None]:
+    """Saved snowpack and matching raw discharge for an explicit, unfilled date range."""
     frame = context.store.read_snowpack(start, end).set_index("label_date")
     frame = frame.reindex(pd.date_range(start, end, name="date"))
     run = context.store.snowpack_run()
