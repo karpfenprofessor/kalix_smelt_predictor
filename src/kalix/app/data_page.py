@@ -8,7 +8,7 @@ fetch history), "Catchment" (station map next to the catchment elevation) and
 from __future__ import annotations
 
 import pandas as pd
-from dash import Dash, Input, Output, State, ctx, dcc, html
+from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
 from kalix.analysis.hypsometry import fraction_above
 from kalix.app.figures import catchment_elevation_figure, coverage_figure, station_map_figure
@@ -403,9 +403,9 @@ def register(app: Dash, context: AppContext) -> None:
     def _sync(_clicks, _reload_clicks, _rebuild_clicks, counter):
         if ctx.triggered_id == "data-rebuild-catchment":
             output = run_rebuild_catchments(context)
-        else:
-            output = run_sync(context, ctx.triggered_id == "data-reload")
-        return output, output, (counter or 0) + 1
+            return no_update, output, (counter or 0) + 1
+        output = run_sync(context, ctx.triggered_id == "data-reload")
+        return output, no_update, (counter or 0) + 1
 
     @app.callback(
         Output("data-stations", "children"),

@@ -1,3 +1,5 @@
+from unittest.mock import Mock
+
 import pytest
 
 from kalix.app import create_app, data_page
@@ -54,6 +56,54 @@ def test_data_refresh_actions_are_explicit(context):
         "data-reload",
         "data-rebuild-catchment",
     ]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("action", "output_id", "archive"),
+    [
+        ("data-sync", "data-sync-output", False),
+        ("data-reload", "data-sync-output", True),
+        ("data-rebuild-catchment", "data-catchment-output", None),
+    ],
+)
+def test_data_actions_only_update_their_own_log(context, monkeypatch, action, output_id, archive):
+    sync = Mock(return_value="Station sync log")
+    rebuild = Mock(return_value="Catchment rebuild log")
+    monkeypatch.setattr(data_page, "run_sync", sync)
+    monkeypatch.setattr(data_page, "run_rebuild_catchments", rebuild)
+    app = create_app(context)
+    response = app.server.test_client().post(
+        "/_dash-update-component",
+        json={
+            "output": (
+                "..data-sync-output.children...data-catchment-output.children...data-refresh.data.."
+            ),
+            "outputs": [
+                {"id": "data-sync-output", "property": "children"},
+                {"id": "data-catchment-output", "property": "children"},
+                {"id": "data-refresh", "property": "data"},
+            ],
+            "inputs": [
+                {"id": item, "property": "n_clicks", "value": int(item == action)}
+                for item in ("data-sync", "data-reload", "data-rebuild-catchment")
+            ],
+            "state": [{"id": "data-refresh", "property": "data", "value": 4}],
+            "changedPropIds": [f"{action}.n_clicks"],
+        },
+    )
+    assert response.status_code == 200
+    expected_log = rebuild.return_value if archive is None else sync.return_value
+    assert response.get_json()["response"] == {
+        output_id: {"children": expected_log},
+        "data-refresh": {"data": 5},
+    }
+    if archive is None:
+        rebuild.assert_called_once_with(context)
+        sync.assert_not_called()
+    else:
+        sync.assert_called_once_with(context, archive)
+        rebuild.assert_not_called()
 
 
 @pytest.mark.integration
