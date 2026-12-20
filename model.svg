@@ -1,0 +1,389 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2700" height="2320" viewBox="0 0 2700 2320" role="img" aria-labelledby="title description">
+  <title id="title">Kalix database model</title>
+  <desc id="description">All 19 tables in src/kalix/storage/schema.sql, schema version 9. Table cards list every column, including ALTER TABLE additions. PK marks enforced primary keys; question marks mark nullable columns. Dashed arrows and the relationship register describe application-level associations, not SQL foreign keys. The live database was locked and was not inspected.</desc>
+  <defs>
+    <style>
+      .background { fill: #f3f6fa; }
+      .card { fill: white; stroke: #cbd5e1; stroke-width: 1.5; }
+      .heading { font: 700 34px system-ui, sans-serif; fill: #0f172a; }
+      .subtitle { font: 17px system-ui, sans-serif; fill: #475569; }
+      .section { font: 700 19px system-ui, sans-serif; fill: #334155; letter-spacing: 1px; }
+      .name { font: 700 18px ui-monospace, Consolas, monospace; fill: white; }
+      .fields { font: 15px ui-monospace, Consolas, monospace; fill: #1e293b; }
+      .note { font: 15px system-ui, sans-serif; fill: #475569; }
+      .register { font: 15px ui-monospace, Consolas, monospace; fill: #334155; }
+      .link { fill: none; stroke: #64748b; stroke-width: 1.8; stroke-dasharray: 6 5; marker-end: url(#arrow); }
+      .core { fill: #2563eb; }
+      .ingest { fill: #0f766e; }
+      .prep { fill: #7c3aed; }
+      .geo { fill: #b45309; }
+      .forecast { fill: #be185d; }
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/>
+    </marker>
+  </defs>
+  <rect class="background" width="2700" height="2320"/>
+  <text class="heading" x="50" y="65">Kalix · Database model</text>
+  <text class="subtitle" x="50" y="100">DuckDB · schema version 9 · 19 tables · source: src/kalix/storage/schema.sql</text>
+  <text class="subtitle" x="50" y="133">PK = enforced primary key (all marked fields form a composite key) · ? = nullable · unmarked columns = NOT NULL</text>
+  <text class="subtitle" x="50" y="162">Dashed arrows: parent → dependent, logical associations only. No SQL foreign keys are declared. Full relationship register below.</text>
+
+  <text class="section" x="50" y="210">CATALOG</text>
+  <text class="section" x="580" y="210">INGESTION &amp; HISTORY</text>
+  <text class="section" x="1110" y="210">PREPARED TEMPERATURES</text>
+  <text class="section" x="1640" y="210">CATCHMENTS &amp; ELEVATION</text>
+  <text class="section" x="2170" y="210">CURRENT FORECAST</text>
+
+  <!-- Catalog -->
+  <g transform="translate(50 235)">
+    <rect class="card" width="480" height="515" rx="8"/>
+    <path class="core" d="M8 0H472Q480 0 480 8V42H0V8Q0 0 8 0"/>
+    <text class="name" x="16" y="28">stations</text>
+    <text class="fields" x="16" y="70">
+      <tspan x="16" dy="0">PK provider: VARCHAR</tspan>
+      <tspan x="16" dy="22">PK station_id: VARCHAR</tspan>
+      <tspan x="16" dy="22">name: VARCHAR</tspan>
+      <tspan x="16" dy="22">latitude, longitude: DOUBLE?</tspan>
+      <tspan x="16" dy="22">elevation_m: DOUBLE?</tspan>
+      <tspan x="16" dy="22">raw_metadata: JSON?</tspan>
+      <tspan x="16" dy="22">updated_at: TIMESTAMP</tspan>
+      <tspan x="16" dy="22">measuring_height_m: DOUBLE?</tspan>
+      <tspan x="16" dy="22">owner, network: VARCHAR?</tspan>
+      <tspan x="16" dy="22">active: BOOLEAN?</tspan>
+      <tspan x="16" dy="22">first_observation: TIMESTAMP?</tspan>
+      <tspan x="16" dy="22">last_observation: TIMESTAMP?</tspan>
+      <tspan x="16" dy="22">catchment_name: VARCHAR?</tspan>
+      <tspan x="16" dy="22">catchment_number: INTEGER?</tspan>
+      <tspan x="16" dy="22">catchment_area_km2: DOUBLE?</tspan>
+      <tspan x="16" dy="22">region: INTEGER?</tspan>
+    </text>
+    <text class="note" x="16" y="475">Includes all station-detail ALTER additions.</text>
+  </g>
+  <g transform="translate(50 790)">
+    <rect class="card" width="480" height="240" rx="8"/>
+    <rect class="core" width="480" height="42" rx="8"/>
+    <text class="name" x="16" y="28">station_periods</text>
+    <text class="fields" x="16" y="70">
+      <tspan x="16">provider, station_id: VARCHAR</tspan>
+      <tspan x="16" dy="22">valid_from, valid_to: TIMESTAMP?</tspan>
+      <tspan x="16" dy="22">elevation_m: DOUBLE?</tspan>
+      <tspan x="16" dy="22">latitude, longitude: DOUBLE?</tspan>
+    </text>
+    <text class="note" x="16" y="205">No primary key declared.</text>
+  </g>
+  <g transform="translate(50 1070)">
+    <rect class="card" width="480" height="300" rx="8"/>
+    <rect class="core" width="480" height="42" rx="8"/>
+    <text class="name" x="16" y="28">series</text>
+    <text class="fields" x="16" y="70">
+      <tspan x="16">PK series_id: VARCHAR</tspan>
+      <tspan x="16" dy="22">provider, station_id: VARCHAR</tspan>
+      <tspan x="16" dy="22">parameter: VARCHAR</tspan>
+      <tspan x="16" dy="22">alias, label, unit: VARCHAR</tspan>
+      <tspan x="16" dy="22">resolution: VARCHAR</tspan>
+      <tspan x="16" dy="22">time_convention: VARCHAR</tspan>
+      <tspan x="16" dy="22">source_parameter: VARCHAR</tspan>
+    </text>
+    <text class="note" x="16" y="265">series_id = provider:station:parameter</text>
+  </g>
+  <g transform="translate(50 1410)">
+    <rect class="card" width="480" height="150" rx="8"/>
+    <rect class="core" width="480" height="42" rx="8"/>
+    <text class="name" x="16" y="28">schema_version</text>
+    <text class="fields" x="16" y="70">version: INTEGER</text>
+    <text class="note" x="16" y="112">Schema metadata; no primary key declared.</text>
+  </g>
+
+  <!-- Ingestion -->
+  <g transform="translate(580 235)">
+    <rect class="card" width="480" height="380" rx="8"/>
+    <rect class="ingest" width="480" height="42" rx="8"/>
+    <text class="name" x="16" y="28">ingests</text>
+    <text class="fields" x="16" y="70">
+      <tspan x="16">PK ingest_id: BIGINT</tspan>
+      <tspan x="16" dy="22">series_id, provider: VARCHAR</tspan>
+      <tspan x="16" dy="22">url, period: VARCHAR</tspan>
+      <tspan x="16" dy="22">priority: INTEGER</tspan>
+      <tspan x="16" dy="22">fetched_at: TIMESTAMP</tspan>
+      <tspan x="16" dy="22">sha256: VARCHAR</tspan>
+      <tspan x="16" dy="22">raw_path: VARCHAR?</tspan>
+      <tspan x="16" dy="22">status: VARCHAR</tspan>
+      <tspan x="16" dy="22">inserted, updated, unchanged: INTEGER</tspan>
+      <tspan x="16" dy="22">error: VARCHAR?</tspan>
+    </text>
+    <text class="note" x="16" y="325">Counters default to 0; status: ok | failed.</text>
+    <text class="note" x="16" y="350">ingest_seq supplies IDs; raw_path → data/raw/.</text>
+  </g>
+  <g transform="translate(580 655)">
+    <rect class="card" width="480" height="310" rx="8"/>
+    <rect class="ingest" width="480" height="42" rx="8"/>
+    <text class="name" x="16" y="28">observations</text>
+    <text class="fields" x="16" y="70">
+      <tspan x="16">PK series_id: VARCHAR</tspan>
+      <tspan x="16" dy="22">PK label_date: DATE</tspan>
+      <tspan x="16" dy="22">value: DOUBLE?</tspan>
+      <tspan x="16" dy="22">quality_raw: VARCHAR?</tspan>
+      <tspan x="16" dy="22">quality_class: VARCHAR</tspan>
+      <tspan x="16" dy="22">period_start_utc: TIMESTAMP?</tspan>
+      <tspan x="16" dy="22">period_end_utc: TIMESTAMP?</tspan>
+      <tspan x="16" dy="22">priority: INTEGER</tspan>
+      <tspan x="16" dy="22">ingest_id: BIGINT</tspan>
+    </text>
+    <text class="note" x="16" y="285">Original values and quality; missing stays NULL.</text>
+  </g>
+  <g transform="translate(580 1005)">
+    <rect class="card" width="480" height="350" rx="8"/>
+    <rect class="ingest" width="480" height="42" rx="8"/>
+    <text class="name" x="16" y="28">observation_revisions</text>
+    <text class="fields" x="16" y="70">
+      <tspan x="16">series_id: VARCHAR</tspan>
+      <tspan x="16" dy="22">label_date: DATE</tspan>
+      <tspan x="16" dy="22">value: DOUBLE?</tspan>
+      <tspan x="16" dy="22">quality_raw: VARCHAR?</tspan>
+      <tspan x="16" dy="22">quality_class: VARCHAR</tspan>
+      <tspan x="16" dy="22">period_start_utc: TIMESTAMP?</tspan>
+      <tspan x="16" dy="22">period_end_utc: TIMESTAMP?</tspan>
+      <tspan x="16" dy="22">priority: INTEGER</tspan>
+      <tspan x="16" dy="22">ingest_id, replaced_by_ingest_id: BIGINT</tspan>
+      <tspan x="16" dy="22">replaced_at: TIMESTAMP</tspan>
+    </text>
+    <text class="note" x="16" y="320">Superseded rows; no primary key declared.</text>
+  </g>
+  <g transform="translate(580 1395)">
+    <rect class="card" width="480" height="210" rx="8"/>
+    <rect class="ingest" width="480" height="42" rx="8"/>
+    <text class="name" x="16" y="28">sync_state</text>
+    <text class="fields" x="16" y="70">
+      <tspan x="16">PK series_id: VARCHAR</tspan>
+      <tspan x="16" dy="22">watermark: DATE?</tspan>
+      <tspan x="16" dy="22">last_full_sync: TIMESTAMP?</tspan>
+      <tspan x="16" dy="22">last_checked: TIMESTAMP?</tspan>
+      <tspan x="16" dy="22">last_error: VARCHAR?</tspan>
+    </text>
+  </g>
+
+  <!-- Preparation -->
+  <g transform="translate(1110 235)">
+    <rect class="card" width="480" height="270" rx="8"/>
+    <rect class="prep" width="480" height="42" rx="8"/>
+    <text class="name" x="16" y="28">prepared_observations</text>
+    <text class="fields" x="16" y="70">
+      <tspan x="16">PK series_id: VARCHAR</tspan>
+      <tspan x="16" dy="22">PK label_date: DATE</tspan>
+      <tspan x="16" dy="22">value: DOUBLE</tspan>
+      <tspan x="16" dy="22">source: VARCHAR</tspan>
+      <tspan x="16" dy="22">donor_series_id: VARCHAR?</tspan>
+      <tspan x="16" dy="22">uncertainty: DOUBLE?</tspan>
+    </text>
+    <text class="note" x="16" y="235">source: observed | interpolated | regression</text>
+  </g>
+  <g transform="translate(1110 545)">
+    <rect class="card" width="480" height="320" rx="8"/>
+    <rect class="prep" width="480" height="42" rx="8"/>
+    <text class="name" x="16" y="28">preparation_models</text>
+    <text class="fields" x="16" y="70">
+      <tspan x="16">PK series_id: VARCHAR</tspan>
+      <tspan x="16" dy="22">donor_series_id: VARCHAR</tspan>
+      <tspan x="16" dy="22">pairs: INTEGER</tspan>
+      <tspan x="16" dy="22">intercept: DOUBLE?</tspan>
+      <tspan x="16" dy="22">sin1, cos1, sin2, cos2: DOUBLE?</tspan>
+      <tspan x="16" dy="22">gamma: DOUBLE?</tspan>
+      <tspan x="16" dy="22">residual_sd, r2: DOUBLE?</tspan>
+      <tspan x="16" dy="22">fitted: BOOLEAN</tspan>
+      <tspan x="16" dy="22">reason: VARCHAR?</tspan>
+    </text>
+    <text class="note" x="16" y="290">One seasonal donor model per target series.</text>
+  </g>
+  <g transform="translate(1110 905)">
+    <rect class="card" width="480" height="300" rx="8"/>
+    <rect class="prep" width="480" height="42" rx="8"/>
+    <text class="name" x="16" y="28">preparation_summary</text>
+    <text class="fields" x="16" y="70">
+      <tspan x="16">PK series_id: VARCHAR</tspan>
+      <tspan x="16" dy="22">donor_series_id: VARCHAR</tspan>
+      <tspan x="16" dy="22">prepared_at: TIMESTAMP</tspan>
+      <tspan x="16" dy="22">observed_days: INTEGER</tspan>
+      <tspan x="16" dy="22">interpolated_days: INTEGER</tspan>
+      <tspan x="16" dy="22">regression_days: INTEGER</tspan>
+      <tspan x="16" dy="22">missing_days, holdout_pairs: INTEGER</tspan>
+      <tspan x="16" dy="22">holdout_bias, holdout_rmse: DOUBLE?</tspan>
+    </text>
+  </g>
+  <g transform="translate(1110 1245)">
+    <rect class="card" width="480" height="220" rx="8"/>
+    <rect class="prep" width="480" height="42" rx="8"/>
+    <text class="name" x="16" y="28">preparation_window</text>
+    <text class="fields" x="16" y="70">
+      <tspan x="16">PK id: INTEGER</tspan>
+      <tspan x="16" dy="22">start_date, end_date: DATE</tspan>
+      <tspan x="16" dy="22">prepared_at: TIMESTAMP</tspan>
+    </text>
+    <text class="note" x="16" y="170">Global preparation window; application uses id=1.</text>
+    <text class="note" x="16" y="193">No per-series foreign-key relationship.</text>
+  </g>
+
+  <!-- Spatial -->
+  <g transform="translate(1640 235)">
+    <rect class="card" width="480" height="355" rx="8"/>
+    <rect class="geo" width="480" height="42" rx="8"/>
+    <text class="name" x="16" y="28">station_catchments</text>
+    <text class="fields" x="16" y="70">
+      <tspan x="16">PK provider: VARCHAR</tspan>
+      <tspan x="16" dy="22">PK station_id: VARCHAR</tspan>
+      <tspan x="16" dy="22">aro_id: VARCHAR</tspan>
+      <tspan x="16" dy="22">name: VARCHAR?</tspan>
+      <tspan x="16" dy="22">area_km2: DOUBLE?</tspan>
+      <tspan x="16" dy="22">upstream_area_km2: DOUBLE</tspan>
+      <tspan x="16" dy="22">polygon_count: INTEGER</tspan>
+      <tspan x="16" dy="22">geometry: JSON</tspan>
+      <tspan x="16" dy="22">source, sha256: VARCHAR</tspan>
+      <tspan x="16" dy="22">fetched_at: TIMESTAMP</tspan>
+      <tspan x="16" dy="22">geometry_method: VARCHAR?</tspan>
+    </text>
+    <text class="note" x="16" y="333">geometry_method default: simplified-v1</text>
+  </g>
+  <g transform="translate(1640 630)">
+    <rect class="card" width="480" height="330" rx="8"/>
+    <rect class="geo" width="480" height="42" rx="8"/>
+    <text class="name" x="16" y="28">station_catchment_elevation</text>
+    <text class="fields" x="16" y="70">
+      <tspan x="16">PK provider: VARCHAR</tspan>
+      <tspan x="16" dy="22">PK station_id: VARCHAR</tspan>
+      <tspan x="16" dy="22">band_edges_m, area_fractions: JSON</tspan>
+      <tspan x="16" dy="22">min_m, mean_m, median_m, max_m: DOUBLE</tspan>
+      <tspan x="16" dy="22">area_km2: DOUBLE</tspan>
+      <tspan x="16" dy="22">cell_count, void_cells: INTEGER</tspan>
+      <tspan x="16" dy="22">source, sha256: VARCHAR</tspan>
+      <tspan x="16" dy="22">catchment_sha256: VARCHAR</tspan>
+      <tspan x="16" dy="22">fetched_at: TIMESTAMP</tspan>
+    </text>
+    <text class="note" x="16" y="295">DEM-derived distribution; void cells excluded.</text>
+  </g>
+  <g transform="translate(1640 1000)">
+    <rect class="card" width="480" height="245" rx="8"/>
+    <rect class="geo" width="480" height="42" rx="8"/>
+    <text class="name" x="16" y="28">station_catchment_maps</text>
+    <text class="fields" x="16" y="70">
+      <tspan x="16">PK provider: VARCHAR</tspan>
+      <tspan x="16" dy="22">PK station_id: VARCHAR</tspan>
+      <tspan x="16" dy="22">bands: JSON</tspan>
+      <tspan x="16" dy="22">catchment_sha256, dem_sha256: VARCHAR</tspan>
+      <tspan x="16" dy="22">method: VARCHAR</tspan>
+      <tspan x="16" dy="22">created_at: TIMESTAMP</tspan>
+    </text>
+    <text class="note" x="16" y="220">Cached polygonized elevation bands.</text>
+  </g>
+  <g transform="translate(1640 1285)">
+    <rect class="card" width="480" height="180" rx="8"/>
+    <rect class="geo" width="480" height="42" rx="8"/>
+    <text class="name" x="16" y="28">band_temperature_runs</text>
+    <text class="fields" x="16" y="70">
+      <tspan x="16">PK provider: VARCHAR</tspan>
+      <tspan x="16" dy="22">PK station_id: VARCHAR</tspan>
+      <tspan x="16" dy="22">prepared_at: TIMESTAMP</tspan>
+      <tspan x="16" dy="22">metadata: VARCHAR</tspan>
+    </text>
+  </g>
+  <g transform="translate(1640 1505)">
+    <rect class="card" width="480" height="300" rx="8"/>
+    <rect class="geo" width="480" height="42" rx="8"/>
+    <text class="name" x="16" y="28">band_temperatures</text>
+    <text class="fields" x="16" y="70">
+      <tspan x="16">PK provider: VARCHAR</tspan>
+      <tspan x="16" dy="22">PK station_id: VARCHAR</tspan>
+      <tspan x="16" dy="22">PK label_date: DATE</tspan>
+      <tspan x="16" dy="22">PK lower_m: DOUBLE</tspan>
+      <tspan x="16" dy="22">upper_m, area_fraction: DOUBLE</tspan>
+      <tspan x="16" dy="22">temperature_c: DOUBLE?</tspan>
+      <tspan x="16" dy="22">method: VARCHAR</tspan>
+      <tspan x="16" dy="22">low_source, high_source: VARCHAR</tspan>
+    </text>
+  </g>
+
+  <!-- Forecast -->
+  <g transform="translate(2170 235)">
+    <rect class="card" width="480" height="245" rx="8"/>
+    <rect class="forecast" width="480" height="42" rx="8"/>
+    <text class="name" x="16" y="28">forecast_snapshots</text>
+    <text class="fields" x="16" y="70">
+      <tspan x="16">PK station_id: VARCHAR</tspan>
+      <tspan x="16" dy="22">created_at: TIMESTAMP</tspan>
+      <tspan x="16" dy="22">reference_at: TIMESTAMP</tspan>
+      <tspan x="16" dy="22">fetched_at: TIMESTAMP</tspan>
+      <tspan x="16" dy="22">longitude, latitude: DOUBLE</tspan>
+    </text>
+    <text class="note" x="16" y="220">One current forecast per station; no history.</text>
+  </g>
+  <g transform="translate(2170 520)">
+    <rect class="card" width="480" height="270" rx="8"/>
+    <rect class="forecast" width="480" height="42" rx="8"/>
+    <text class="name" x="16" y="28">forecast_steps</text>
+    <text class="fields" x="16" y="70">
+      <tspan x="16">PK station_id: VARCHAR</tspan>
+      <tspan x="16" dy="22">PK valid_at: TIMESTAMP</tspan>
+      <tspan x="16" dy="22">interval_start: TIMESTAMP</tspan>
+      <tspan x="16" dy="22">air_temperature: DOUBLE?</tspan>
+      <tspan x="16" dy="22">precipitation_amount_mean: DOUBLE?</tspan>
+      <tspan x="16" dy="22">wind_speed: DOUBLE?</tspan>
+      <tspan x="16" dy="22">wind_speed_of_gust: DOUBLE?</tspan>
+    </text>
+  </g>
+  <text class="note" x="2186" y="845">
+    <tspan x="2186">Forecast tables omit provider.</tspan>
+    <tspan x="2186" dy="24">A station_id link to stations is contextual,</tspan>
+    <tspan x="2186" dy="24">not a globally unique composite-key reference.</tspan>
+  </text>
+
+  <!-- Selected relationships, routed outside table cards. -->
+  <path class="link" d="M290 750V790"/>
+  <path class="link" d="M50 490H25V1220H50"/>
+  <path class="link" d="M530 1170H555V425H580"/>
+  <path class="link" d="M820 615V655"/>
+  <path class="link" d="M820 965V1005"/>
+  <path class="link" d="M1060 760H1085V370H1110"/>
+  <path class="link" d="M1880 590V630"/>
+  <path class="link" d="M2120 410H2145V1120H2120"/>
+  <path class="link" d="M1880 1465V1505"/>
+  <path class="link" d="M2410 480V520"/>
+
+  <!-- Explicit register avoids implying that all lines are enforced constraints. -->
+  <rect class="card" x="50" y="1860" width="2600" height="405" rx="10"/>
+  <text class="section" x="75" y="1897">LOGICAL RELATIONSHIP REGISTER</text>
+  <text class="note" x="75" y="1925">1 → many = zero or more dependent rows; 1 → 0..1 = optional single dependent row. These are intended application associations, not enforced referential integrity.</text>
+  <text class="register" x="75" y="1962">
+    <tspan x="75">stations 1 → many series, station_periods</tspan>
+    <tspan x="75" dy="27">  join: (provider, station_id)</tspan>
+    <tspan x="75" dy="34">series 1 → many ingests, observations,</tspan>
+    <tspan x="75" dy="27">  observation_revisions, prepared_observations</tspan>
+    <tspan x="75" dy="27">  join: series_id</tspan>
+    <tspan x="75" dy="34">series 1 → 0..1 sync_state, preparation_models,</tspan>
+    <tspan x="75" dy="27">  preparation_summary; join: series_id</tspan>
+    <tspan x="75" dy="34">series 1 → many preparation donor references</tspan>
+    <tspan x="75" dy="27">  join: series.series_id = donor_series_id</tspan>
+  </text>
+  <text class="register" x="955" y="1962">
+    <tspan x="955">ingests 1 → many observations</tspan>
+    <tspan x="955" dy="27">  join: ingest_id</tspan>
+    <tspan x="955" dy="34">ingests 1 → many observation_revisions</tspan>
+    <tspan x="955" dy="27">  original: ingest_id</tspan>
+    <tspan x="955" dy="27">  replacing: replaced_by_ingest_id</tspan>
+    <tspan x="955" dy="34">observations 1 → many observation_revisions</tspan>
+    <tspan x="955" dy="27">  history association: (series_id, label_date)</tspan>
+    <tspan x="955" dy="34">observations → prepared_observations: derivation,</tspan>
+    <tspan x="955" dy="27">  not required 1:1; filled dates may lack raw rows</tspan>
+  </text>
+  <text class="register" x="1835" y="1962">
+    <tspan x="1835">stations 1 → 0..1 station_catchments,</tspan>
+    <tspan x="1835" dy="27">  station_catchment_elevation,</tspan>
+    <tspan x="1835" dy="27">  station_catchment_maps, band_temperature_runs</tspan>
+    <tspan x="1835" dy="27">  join: (provider, station_id)</tspan>
+    <tspan x="1835" dy="34">stations / band_temperature_runs 1 → many</tspan>
+    <tspan x="1835" dy="27">  band_temperatures: (provider, station_id)</tspan>
+    <tspan x="1835" dy="34">catchments → elevation / maps: same station key;</tspan>
+    <tspan x="1835" dy="27">  catchment_sha256 tracks the boundary input</tspan>
+    <tspan x="1835" dy="34">forecast_snapshots 1 → many forecast_steps</tspan>
+    <tspan x="1835" dy="27">  join: station_id (no provider column)</tspan>
+  </text>
+  <text class="note" x="50" y="2300">Schema-source diagram; live database not inspected (file locked). ingest_seq is a sequence, not a table. Retired preparation_fits is excluded.</text>
+</svg>
