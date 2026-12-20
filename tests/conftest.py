@@ -104,12 +104,10 @@ def forecast_json(now: datetime | None = None) -> dict:
     }
 
 
-@pytest.fixture
-def forecast_routes(project, routes):
+def serve_forecasts(project, routes):
     for location in load_config(project).catalog.forecasts:
         url = forecast_url(location) + "?parameters=" + ",".join(PARAMETERS)
         routes[url] = json.dumps(forecast_json()).encode()
-    return routes
 
 
 class Routes:
@@ -156,8 +154,7 @@ def clock() -> Clock:
     return Clock()
 
 
-@pytest.fixture
-def smhi(routes: Routes, clock: Clock) -> SmhiProvider:
+def make_smhi_provider(routes: Routes, clock: Clock) -> SmhiProvider:
     client = SmhiClient(
         httpx.Client(transport=httpx.MockTransport(routes.handler)), sleep=lambda _: None
     )
@@ -165,8 +162,17 @@ def smhi(routes: Routes, clock: Clock) -> SmhiProvider:
 
 
 @pytest.fixture
-def project(tmp_path: Path) -> Path:
+def smhi(routes: Routes, clock: Clock) -> SmhiProvider:
+    return make_smhi_provider(routes, clock)
+
+
+def copy_project_catalog(root: Path) -> Path:
     """A temporary project directory with the real catalog."""
-    (tmp_path / "config").mkdir()
-    shutil.copy(PROJECT_CATALOG, tmp_path / "config" / "catalog.toml")
-    return tmp_path
+    (root / "config").mkdir()
+    shutil.copy(PROJECT_CATALOG, root / "config" / "catalog.toml")
+    return root
+
+
+@pytest.fixture
+def project(tmp_path: Path) -> Path:
+    return copy_project_catalog(tmp_path)

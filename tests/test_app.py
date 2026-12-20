@@ -1,10 +1,21 @@
 import json
+import shutil
 from dataclasses import replace
 
 import numpy as np
 import pandas as pd
 import pytest
-from conftest import daily_rows, fixture_bytes, hydro_csv, metobs_csv
+from conftest import (
+    Clock,
+    Routes,
+    copy_project_catalog,
+    daily_rows,
+    fixture_bytes,
+    hydro_csv,
+    make_smhi_provider,
+    metobs_csv,
+    serve_forecasts,
+)
 
 from kalix.app import create_app, data_page, prep_page, snow_page, viewer
 from kalix.app.figures import (
@@ -17,6 +28,7 @@ from kalix.app.figures import (
 from kalix.app.prep_page import run_preparation, settings_text, update_prep
 from kalix.cli import main
 from kalix.context import open_context
+from kalix.core.config import load_config
 from kalix.services import (
     SnowRequest,
     default_snow_period,
@@ -26,6 +38,7 @@ from kalix.services import (
     prepare_all,
     prepared_view_frame,
     run_snow_model,
+    sync_and_prepare,
     windowed_coverage,
 )
 
@@ -37,8 +50,8 @@ def seasonal(offset: float) -> list[float]:
     return list(np.round(3 - 14 * np.cos(2 * np.pi * (index.day_of_year - 15) / 365) + offset, 1))
 
 
-@pytest.fixture
-def served(routes, forecast_routes):
+def serve_app_data(project, routes):
+    serve_forecasts(project, routes)
     n = len(pd.date_range(START, END))
     for station, name, offset in (("179960", "Nikkaluokta A", 0.0), ("178970", "Tarfala A", -6.0)):
         content = metobs_csv(
@@ -60,6 +73,11 @@ def served(routes, forecast_routes):
     )
     routes["2/station/178970.json"] = fixture_bytes("station_metobs_tarfala_temperature.json")
     routes["1/station/1456.json"] = fixture_bytes("station_hydroobs_kaalasjarvi.json")
+
+
+@pytest.fixture
+def served(project, routes):
+    serve_app_data(project, routes)
     return routes
 
 
@@ -70,10 +88,33 @@ def context(project, smhi, served):
     context.close()
 
 
+@pytest.fixture(scope="module")
+def synced_snapshot(tmp_path_factory):
+    project = copy_project_catalog(tmp_path_factory.mktemp("synced-app"))
+    routes = Routes()
+    serve_app_data(project, routes)
+    provider = make_smhi_provider(routes, Clock())
+    context = open_context(project, providers={"smhi": provider})
+    try:
+        reports, prepared = sync_and_prepare(context, context.catalog.series)
+        assert all(report.ok for report in reports), [report.summary() for report in reports]
+        assert prepared
+    finally:
+        # Close DuckDB before copying so committed changes are in the database file.
+        context.close()
+    return context.config.data_dir
+
+
 @pytest.fixture
-def synced(context):
-    assert "0 changed" in data_page.run_sync(context, archive=False)
-    return context
+def synced(project, smhi, synced_snapshot):
+    config = load_config(project)
+    # Each test can change its own observations, preparation window, and derived data.
+    shutil.copytree(synced_snapshot, config.data_dir)
+    context = open_context(config=config, providers={"smhi": smhi})
+    try:
+        yield context
+    finally:
+        context.close()
 
 
 def test_app_layout_has_expected_tabs_and_viewer_controls(context):
