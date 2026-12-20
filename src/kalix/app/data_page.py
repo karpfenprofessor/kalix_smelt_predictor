@@ -392,6 +392,11 @@ def layout(context: AppContext) -> html.Div:
 
 
 def run_sync(context: AppContext, archive: bool, job: JobProgress) -> None:
+    run_station_sync(context, archive, job)
+    run_forecast_sync(context, job)
+
+
+def run_station_sync(context: AppContext, archive: bool, job: JobProgress) -> None:
     reports = context.sync.sync(
         context.catalog.series,
         force_full=archive,
@@ -414,6 +419,8 @@ def run_sync(context: AppContext, archive: bool, job: JobProgress) -> None:
     else:
         job.result("complete", summary)
 
+
+def run_forecast_sync(context: AppContext, job: JobProgress) -> None:
     job.step("forecasts")
     forecasts = context.sync.sync_forecasts(
         context.catalog.forecasts, on_location=lambda detail: job.step("forecasts", detail)

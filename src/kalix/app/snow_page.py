@@ -7,6 +7,7 @@ from math import isfinite
 from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
 from kalix.analysis.snow import SnowParameters
+from kalix.app.data_jobs import DataJobs
 from kalix.app.figures import empty_figure, snow_figure, snowpack_figure
 from kalix.context import AppContext
 from kalix.services import (
@@ -356,7 +357,7 @@ def update_snowpack_chart(context: AppContext, selected=None, direction=0):
     )
 
 
-def register(app: Dash, context: AppContext) -> None:
+def register(app: Dash, context: AppContext, jobs: DataJobs) -> None:
     if context.catalog.snow is None:
         return
 
@@ -370,18 +371,25 @@ def register(app: Dash, context: AppContext) -> None:
         State("snow-t-rain", "value"),
         State("snow-t-melt", "value"),
         prevent_initial_call=True,
-        running=[(Output("snow-recalculate", "disabled"), True, False)],
     )
     def _recalculate(_clicks, *args):
-        return recalculate(context, *args)
+        with jobs.reserve("snowpack", "Recalculate snowpack") as reserved:
+            if not reserved:
+                return _messages(["Another job is running."], error=True), no_update, no_update
+            return recalculate(context, *args)
+
+    @app.callback(Output("snow-recalculate", "disabled"), Input("data-job-state", "data"))
+    def _disabled(state):
+        return bool(state and state.get("active"))
 
     @app.callback(
         Output("snow-coverage", "children", allow_duplicate=True),
+        Output("snow-run-status", "children", allow_duplicate=True),
         Input("data-refresh", "data"),
         prevent_initial_call=True,
     )
-    def _coverage(*_):
-        return coverage_status(context)
+    def _saved_run(*_):
+        return coverage_status(context), saved_status(context)
 
     @app.callback(
         Output("snow-factor-slider", "value"),

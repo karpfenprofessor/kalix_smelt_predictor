@@ -17,7 +17,8 @@ From the project root in PowerShell:
 
 Open [http://127.0.0.1:8050](http://127.0.0.1:8050). The first sync downloads the full
 observation history. If `uv` is on your `PATH`, use it in place of `.\.tools\uv.exe`.
-While the app is running, use **Data → Stations** for updates: DuckDB allows one writing process.
+While the app is running, use **Run refresh** in the header or the individual in-app actions:
+DuckDB allows one writing process.
 
 ## What you can do
 
@@ -43,14 +44,18 @@ While the app is running, use **Data → Stations** for updates: DuckDB allows o
 
 | In the app | What it does |
 | --- | --- |
+| **Run refresh** (header) | Syncs observations and forecasts, prepares station and elevation-band temperatures for the common observation period, and recalculates snowpack with the last saved settings (defaults on the first run). |
 | **Stations → Sync station data** | Updates observations, station details, and forecasts. |
 | **Stations → Reload station archives** | Downloads the full observation archives and updates station details and forecasts. Existing records are retained. |
 | **Catchment → Reload catchment sources** | Fetches a fresh SMHI SVAR 2022 boundary and Copernicus GLO-30 elevation data, then rebuilds the map and elevation bands. Use this for the first catchment load. |
 | **Catchment → Rebuild from saved data** | Rebuilds the boundary and elevation layers offline from the saved source files. Both catchment actions keep the previous results if they fail. |
 | **Preparation → Prepare** | Recomputes prepared temperatures and elevation-band temperatures from the stored raw observations. The date pickers are limited to the common span of the raw observation series. |
 
-Stations and Catchment updates leave preparation for the **Prepare** action. Each job shows its
-current step and continues if you switch tabs. The OpenTopoMap basemap requires internet access.
+The header refresh replaces the preparation window with the overlap of all configured observation
+series. It uses saved catchment elevation bands; load these once under **Data → Catchment**.
+Individual Stations and Catchment updates leave preparation for the **Prepare** action. Each job
+shows its current step and continues if you switch tabs. The OpenTopoMap basemap requires internet
+access.
 
 Other commands (prefix with `.\.tools\uv.exe run`):
 
@@ -110,7 +115,8 @@ Failed runs leave the previous calculation intact. Daily results store end-of-da
 daily snowfall, rain, actual melt, and **liquid water input = rain + melt**, in mm water
 equivalent. Liquid water input is not river discharge. Run metadata includes saved settings,
 catchment and precipitation identity, band preparation provenance, and an input fingerprint.
-Changed inputs are flagged in the tab; updates do not automatically recalculate snowpack.
+Changed inputs are flagged in the tab. Snowpack is recalculated by **Run refresh** or
+**Recalculate Snowpack**.
 
 The settings panel combines a melt-factor slider with a synchronized numeric input and
 grouped temperature thresholds. Editing settings does not change saved results.

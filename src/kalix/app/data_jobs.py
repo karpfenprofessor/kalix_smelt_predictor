@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from copy import deepcopy
 from threading import Lock, Thread
 
@@ -67,14 +68,39 @@ class DataJobs:
     def start(
         self, tab: str, title: str, steps: dict[str, str], work: Callable[[JobProgress], None]
     ) -> Thread | None:
+        job = self._claim(tab, title, steps)
+        if job is None:
+            return None
+        worker = Thread(target=self._run, args=(job, work), daemon=True, name=f"data-{tab}")
+        try:
+            worker.start()
+        except RuntimeError as error:
+            job.step(next(iter(steps)))
+            job.result("failed", str(error))
+            self._finish(job)
+            raise
+        return worker
+
+    @contextmanager
+    def reserve(self, tab: str, title: str) -> Iterator[bool]:
+        """Share the job slot with actions that return results in their own callback."""
+        job = self._claim(tab, title, {"work": title})
+        if job is None:
+            yield False
+            return
+        try:
+            job.step("work")
+            yield True
+        finally:
+            self._finish(job)
+
+    def _claim(self, tab: str, title: str, steps: dict[str, str]) -> JobProgress | None:
         with self.lock:
             if self.active is not None:
                 return None
             job = JobProgress(self.lock, title, steps)
             self.active, self.runs[tab] = tab, job
-            worker = Thread(target=self._run, args=(job, work), daemon=True, name=f"data-{tab}")
-            worker.start()
-            return worker
+            return job
 
     def _run(self, job: JobProgress, work: Callable[[JobProgress], None]) -> None:
         try:
@@ -83,10 +109,13 @@ class DataJobs:
         except Exception as error:
             job.result("failed", str(error) or type(error).__name__)
         finally:
-            job.finish()
-            with self.lock:
-                self.active = None
-                self.revision += 1
+            self._finish(job)
+
+    def _finish(self, job: JobProgress) -> None:
+        job.finish()
+        with self.lock:
+            self.active = None
+            self.revision += 1
 
     def snapshot(self) -> tuple[dict, int]:
         with self.lock:
@@ -136,26 +165,7 @@ def action_panel(tab: str, title: str, controls: list, hint) -> html.Section:
     )
 
 
-def render_tracker(state: dict, tab: str) -> tuple[bool, list]:
-    active = state.get("active")
-    run = state.get("runs", {}).get(tab)
-    if active and active != tab:
-        active_title = state["runs"][active]["title"]
-        busy = html.P(f"{active_title} is running in another tab.", className="hint", role="status")
-    else:
-        busy = None
-    if not run:
-        return bool(active), [busy] if busy else []
-
-    statuses = {step["status"] for step in run["steps"]}
-    if active == tab:
-        status = "Running"
-    elif "failed" in statuses:
-        status = "Finished with errors"
-    elif "warning" in statuses:
-        status = "Finished with warnings"
-    else:
-        status = "Finished"
+def render_step(label: str, status: str, detail: str = "", *, compact: bool = False) -> html.Li:
     labels = {
         "pending": "Waiting",
         "running": "Running",
@@ -165,28 +175,44 @@ def render_tracker(state: dict, tab: str) -> tuple[bool, list]:
         "skipped": "Skipped",
     }
     icons = {"complete": "✓", "warning": "!", "failed": "×"}
-    steps = [
-        html.Li(
+    icon = "–" if compact and status == "skipped" else icons.get(status, "")
+    status_label = labels[status]
+    if compact:
+        text = html.Span([label, html.Span(f": {status_label}", className="visually-hidden")])
+    else:
+        text = html.Div(
             [
-                html.Span(
-                    icons.get(step["status"], ""), className="step-icon", **{"aria-hidden": "true"}
-                ),
-                html.Div(
-                    [
-                        html.Strong(step["label"]),
-                        html.Small(
-                            f"{labels[step['status']]} · {step['detail']}"
-                            if step["detail"]
-                            else labels[step["status"]]
-                        ),
-                    ],
-                    className="step-text",
-                ),
+                html.Strong(label),
+                html.Small(f"{status_label} · {detail}" if detail else status_label),
             ],
-            className=f"step-{step['status']}",
+            className="step-text",
         )
-        for step in run["steps"]
-    ]
+    return html.Li(
+        [html.Span(icon, className="step-icon", **{"aria-hidden": "true"}), text],
+        className=f"step-{status}",
+    )
+
+
+def render_tracker(state: dict, tab: str) -> tuple[bool, list]:
+    active = state.get("active")
+    run = state.get("runs", {}).get(tab)
+    if active and active != tab:
+        active_title = state["runs"][active]["title"]
+        busy = html.P(f"{active_title} is running.", className="hint", role="status")
+    else:
+        busy = None
+    if run is None:
+        return bool(active), [busy] if busy else []
+
+    if active == tab:
+        status = "Running"
+    elif any(step["status"] == "failed" for step in run["steps"]):
+        status = "Finished with errors"
+    elif any(step["status"] == "warning" for step in run["steps"]):
+        status = "Finished with warnings"
+    else:
+        status = "Finished"
+    steps = [render_step(**step) for step in run["steps"]]
     return bool(active), [
         busy,
         html.Div(

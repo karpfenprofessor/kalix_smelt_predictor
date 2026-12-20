@@ -169,6 +169,7 @@ def register(app: Dash, context: AppContext) -> None:
         Input("viewer-series", "value"),
         Input("viewer-period", "start_date"),
         Input("viewer-period", "end_date"),
+        Input("data-refresh", "data"),
     )
-    def _update(series_ids, start, end):
+    def _update(series_ids, start, end, _refresh):
         return update_viewer(context, series_ids, start, end), window_hint(context)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dash import Dash, dcc, html
 
-from kalix.app import data_page, forecast_page, models_page, prep_page, snow_page, viewer
+from kalix.app import data_page, forecast_page, models_page, prep_page, refresh, snow_page, viewer
 from kalix.app.data_jobs import DataJobs
 from kalix.context import AppContext
 
@@ -12,9 +12,18 @@ CSS = """
 :root { --fg:#1d2330; --muted:#5b6475; --line:#dde2ea; --accent:#2a6fdb; --bg:#f6f8fb; }
 body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--fg);
        background:var(--bg); }
-header { padding:14px 24px; background:#fff; border-bottom:1px solid var(--line); }
+header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center;
+         gap:12px 24px; padding:14px 24px; background:#fff; border-bottom:1px solid var(--line); }
 header h1 { font-size:20px; margin:0; }
 header p { margin:2px 0 0; color:var(--muted); font-size:13px; }
+.header-refresh { display:flex; align-items:center; gap:8px; max-width:100%; margin-left:auto; }
+.header-refresh > button { flex:none; }
+.header-refresh > button:disabled { opacity:.55; cursor:not-allowed; }
+.header-refresh .step-tracker { gap:4px; min-width:0; }
+.header-refresh .step-tracker li { flex:none; align-items:center; gap:4px; padding:4px 6px; }
+.header-refresh .step-pending, .header-refresh .step-skipped { color:var(--muted); }
+.visually-hidden { position:absolute; width:1px; height:1px; padding:0; margin:-1px;
+                   overflow:hidden; clip-path:inset(50%); white-space:nowrap; border:0; }
 .page { display:grid; grid-template-columns: 320px 1fr; gap:20px; padding:20px 24px; }
 .page.single { display:block; }
 .subtabs .tab { font-size:14px; }
@@ -91,15 +100,24 @@ INDEX = (
 def create_app(context: AppContext) -> Dash:
     app = Dash(__name__, title="Kalix Smelt Analysis", suppress_callback_exceptions=True)
     app.index_string = INDEX
+    jobs = DataJobs()
 
     def serve_layout() -> html.Div:
         """Built on every page load, so date pickers reflect the current preparation window."""
+        state, revision = jobs.snapshot()
         return html.Div(
             [
                 html.Header(
                     [
-                        html.H1("Kalix Smelt Analysis"),
-                        html.P("Weather and discharge data (SMHI Open Data) · local analysis"),
+                        html.Div(
+                            [
+                                html.H1("Kalix Smelt Analysis"),
+                                html.P(
+                                    "Weather and discharge data (SMHI Open Data) · local analysis"
+                                ),
+                            ]
+                        ),
+                        refresh.layout(state),
                     ]
                 ),
                 dcc.Tabs(
@@ -140,19 +158,19 @@ def create_app(context: AppContext) -> Dash:
                     ],
                 ),
                 dcc.Interval(id="data-job-poll", interval=750),
-                dcc.Store(id="data-job-state"),
+                dcc.Store(id="data-job-state", data=state),
                 # Shared across tabs so consumers can see completed Data jobs.
-                dcc.Store(id="data-refresh", data=0),
+                dcc.Store(id="data-refresh", data=revision),
             ]
         )
 
     app.layout = serve_layout
     viewer.register(app, context)
     models_page.register(app, context)
-    forecast_page.register(app, context)
-    snow_page.register(app, context)
-    jobs = DataJobs()
+    forecast_page.register(app, context, jobs)
+    snow_page.register(app, context, jobs)
     jobs.register(app)
+    refresh.register(app, context, jobs)
     prep_page.register(app, context, jobs)
     data_page.register(app, context, jobs)
     return app

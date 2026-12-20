@@ -168,10 +168,34 @@ def run_preparation(context: AppContext, start: str | None, end: str | None, job
     if bounds is None or not bounds[0] <= first <= last <= bounds[1]:
         raise ValueError("Choose dates inside the common raw-data range.")
     job.result("complete", f"{_date(first)} to {_date(last)}")
-    reports = prepare_all(context, first, last, progress=job.step)
+    prepare_period(context, first, last, job)
+
+
+def prepare_period(
+    context: AppContext, first: pd.Timestamp, last: pd.Timestamp, job: JobProgress
+) -> bool:
+    """Run preparation and report its temperature and elevation-band stages."""
+    period = f"{_date(first)} to {_date(last)}"
+    job.step("temperatures", period)
+
+    def progress(key: str, detail: str) -> None:
+        if key == "bands":
+            job.result("complete", period)
+        else:
+            detail = f"{period} · {detail}"
+        job.step(key, detail)
+
+    reports = prepare_all(context, first, last, progress=progress)
+    if not reports:
+        job.result("skipped", "No station temperature preparation configured.")
+        return False
+
     job.log(*(report.summary() for report in reports))
-    if any(report.band_warning for report in reports):
-        job.result("warning", "Some elevation-band temperatures are unavailable. See details.")
+    band_report = reports[0]
+    job.result(
+        "warning" if band_report.band_warning else "complete", band_report.band_summary.strip()
+    )
+    return True
 
 
 def common_raw_span(context: AppContext) -> tuple[pd.Timestamp, pd.Timestamp] | None:
