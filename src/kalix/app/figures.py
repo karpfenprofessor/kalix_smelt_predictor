@@ -42,7 +42,7 @@ def forecast_figure(frame: pd.DataFrame, station_name: str) -> go.Figure:
     """Native forecast steps; precipitation is an interval total, not an hourly rate."""
     if frame.empty:
         return empty_figure(
-            f"{station_name}: no future forecast saved – use Reload forecast or Data & Sync."
+            f"{station_name}: no future forecast saved.<br>Use Reload forecasts or Data & Sync."
         )
     figure = make_subplots(specs=[[{"secondary_y": True}]])
     # Explicit UTC wall times avoid browser-local timezone changes on the axes.
@@ -87,8 +87,8 @@ def forecast_figure(frame: pd.DataFrame, station_name: str) -> go.Figure:
         title={
             "text": (
                 f"{station_name} — SMHI SNOW1g"
-                f"<br><sup>Issued {metadata.created_at:%Y-%m-%d %H:%M} UTC; "
-                f"fetched {metadata.fetched_at:%Y-%m-%d %H:%M} UTC; "
+                f"<br><sup>Issued {metadata.created_at:%Y-%m-%d %H:%M} UTC<br>"
+                f"Fetched {metadata.fetched_at:%Y-%m-%d %H:%M} UTC; "
                 f"grid {metadata.latitude:.5f}° N, {metadata.longitude:.5f}° E</sup>"
             )
         },

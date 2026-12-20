@@ -27,10 +27,9 @@ header p { margin:2px 0 0; color:var(--muted); font-size:13px; }
 .controls label { font-weight:600; margin-top:8px; }
 .output { background:#fff; border:1px solid var(--line); border-radius:8px; padding:10px;
           min-width:0; }
-.forecast-toolbar { display:flex; justify-content:flex-end; align-items:center;
-                    gap:10px; padding:4px 8px; }
-.forecast-toolbar button { flex-shrink:0; }
-.forecast-card + .forecast-card { margin-top:16px; }
+.forecast-toolbar, .forecast-status { text-align:center; padding:4px 8px; }
+.forecast-status:empty { display:none; }
+.forecast-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:16px; }
 .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:6px 0; }
 .grow { flex:1; }
 .num { width:80px; }
@@ -46,7 +45,7 @@ table { border-collapse:collapse; width:100%; font-size:13px; }
 th, td { padding:5px 9px; border-bottom:1px solid var(--line); text-align:left;
          white-space:nowrap; }
 th { background:#eef2f7; }
-@media (max-width: 900px) { .page { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .page, .forecast-grid { grid-template-columns: 1fr; } }
 .modal { position:fixed; inset:0; background:rgba(29,35,48,.55); z-index:1000; overflow:auto;
          display:flex; align-items:flex-start; justify-content:center; padding:30px 16px; }
 .modal.hidden { display:none; }

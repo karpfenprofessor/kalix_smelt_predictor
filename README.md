@@ -40,9 +40,10 @@ DuckDB allows only one writing process: while the app is running, the CLI report
     and the five before it), and a **Full prepared period** button that restores the stored window.
   - *Forecast* shows the full available future period for Nikkaluokta A and Tarfala A
     without filters. Each chart combines a temperature line (left axis, °C) and precipitation
-    bars (right axis, mm per interval). Its **Reload forecast** button fetches and redraws
-    only that station, with a success/error message beside it. The button is disabled while
-    loading and remains available when no forecast is saved.
+    bars (right axis, mm per interval). The charts appear side by side when space allows.
+    The centered **Reload forecasts** button refreshes both stations and shows the result
+    for each. The button is disabled while loading and remains available when no forecast
+    is saved.
 - **Data preparation** – gaps in the temperature series: source per day as a calendar, gap
   list with outcome, height-offset model (coefficients, offset curve, residual deviation),
   holdout error. "Prepare" recomputes.

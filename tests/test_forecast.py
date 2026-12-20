@@ -7,7 +7,7 @@ import pytest
 from conftest import forecast_json
 from duckdb import ConstraintException
 
-from kalix.app import create_app, forecast_page, models_page
+from kalix.app import create_app, models_page
 from kalix.app.figures import forecast_figure
 from kalix.app.viewer import winter_presets
 from kalix.context import open_context
@@ -184,6 +184,7 @@ def test_forecast_figure_intervals_missing_values_and_empty_state(project, smhi,
         bars = next(trace for trace in figure.data if trace.type == "bar")
         assert list(bars.width) == [3600000, 10800000, 21600000]
         assert list(bars.y) == [1.5, 1.5, 1.5]
+        assert "SMHI SNOW1g" in figure.layout.title.text
         assert "Issued" in figure.layout.title.text
         assert figure.layout.xaxis.title.text == "Forecast time [UTC]"
         assert figure.data[0].yaxis == "y" and bars.yaxis == "y2"
@@ -191,15 +192,11 @@ def test_forecast_figure_intervals_missing_values_and_empty_state(project, smhi,
         assert figure.layout.yaxis2.title.text == "Precipitation [mm / interval]"
         app = create_app(context)
         assert app.layout().children[-1].id == "data-refresh"
-        charts = forecast_page.layout(context).children.children
-        assert len(charts) == 2
-        assert "SMHI SNOW1g" in charts[0].children[1].children.figure.layout.title.text
         calls = len(routes.calls)
         sync_and_prepare(context, [], include_forecasts=False)
         assert len(routes.calls) == calls
         clock.advance(days=1)
-        cards = forecast_page.layout(context).children.children
-        empty = cards[0].children[1].children.figure
+        empty = forecast_figure(forecast_frame(context, LOCATION.station_id), LOCATION.name)
         assert "no future forecast" in empty.layout.annotations[0].text
     finally:
         context.close()
@@ -227,17 +224,18 @@ def test_forecast_subtab_shows_the_full_horizon_without_filters(forecast_context
     assert controls.children[1].start_date == "2020-01-01"
     assert controls.children[1].end_date == "2020-01-31"
     assert controls.children[3].children == "Full prepared period"
-    charts = forecast.children.children.children
+    toolbar, status, loading = forecast.children.children.children
+    assert toolbar.children.children == "Reload forecasts"
+    assert status.id == "forecast-status"
+    assert loading.children.className == "forecast-grid"
+    charts = loading.children.children
     assert len(charts) == 2
     for chart in charts:
-        toolbar, loading = chart.children
-        assert toolbar.children[1].children == "Reload forecast"
-        assert len(loading.children.figure.data[0].x) == 3
-    for key, callback in app.callback_map.items():
-        if "model-forecast" in key:
-            assert not any(
-                item["id"] in {"viewer-period", "models-period"} for item in callback["inputs"]
-            )
+        assert len(chart.figure.data[0].x) == 3
+    callback = next(
+        callback for key, callback in app.callback_map.items() if "forecast-charts" in key
+    )
+    assert not any(item["id"] in {"viewer-period", "models-period"} for item in callback["inputs"])
 
 
 def test_models_period_callbacks_use_prepared_range_and_same_winter_presets(forecast_context):
@@ -286,39 +284,15 @@ def test_models_period_callbacks_use_prepared_range_and_same_winter_presets(fore
         assert response.json["response"]["viewer-period"] == dates
 
 
-def test_reload_forecast_only_fetches_and_updates_its_station(forecast_context, routes, clock):
-    context = forecast_context
-    before = forecast_frame(context, TARFALA.station_id)
-    calls = len(routes.calls)
-    figure, message, css = forecast_page.reload_forecast(context, LOCATION.station_id)
-    assert len(routes.calls) == calls + 1
-    assert routes.calls[-1] == route_url(LOCATION)
-    assert len(figure.data) == 2 and "future steps saved" in message and css == "hint"
-    pd.testing.assert_frame_equal(before, forecast_frame(context, TARFALA.station_id))
-    saved = forecast_frame(context, LOCATION.station_id)
-    routes[route_url(LOCATION)] = 503
-    figure, message, css = forecast_page.reload_forecast(context, LOCATION.station_id)
-    assert "FAILED" in message and "error" in css
-    assert len(figure.data) == 2
-    pd.testing.assert_frame_equal(saved, forecast_frame(context, LOCATION.station_id))
-    with pytest.raises(ValueError, match="Unknown forecast station"):
-        forecast_page.reload_forecast(context, "unknown")
-    clock.advance(days=1)
-    cards = forecast_page.layout(context).children.children
-    assert cards[0].children[0].children[1].children == "Reload forecast"
-    assert "no future forecast" in cards[0].children[1].children.figure.layout.annotations[0].text
-    routes[route_url(LOCATION)] = json.dumps(forecast_json(clock.now)).encode()
-    figure, _, css = forecast_page.reload_forecast(context, LOCATION.station_id)
-    assert len(figure.data) == 2 and css == "hint"
-
-
-def test_reload_callback_targets_one_card(forecast_context, routes):
+def test_reload_callback_refreshes_both_charts_and_reports_partial_failure(
+    forecast_context, routes
+):
     context = forecast_context
     app = create_app(context)
+    saved = forecast_frame(context, TARFALA.station_id)
+    routes[route_url(TARFALA)] = 503
     key, callback = next(
-        (key, callback)
-        for key, callback in app.callback_map.items()
-        if "model-forecast-status" in key and LOCATION.station_id in key
+        (key, callback) for key, callback in app.callback_map.items() if "forecast-charts" in key
     )
     inputs = callback["inputs"]
     calls = len(routes.calls)
@@ -340,5 +314,16 @@ def test_reload_callback_targets_one_card(forecast_context, routes):
         },
     )
     assert response.status_code == 200
-    assert len(routes.calls) == calls + 1 and routes.calls[-1] == route_url(LOCATION)
-    assert all(TARFALA.station_id not in component_id for component_id in response.json["response"])
+    requested = routes.calls[calls:]
+    assert set(requested) == {route_url(LOCATION), route_url(TARFALA)}
+    assert requested.count(route_url(LOCATION)) == 1
+    result = response.json["response"]
+    charts = result["forecast-charts"]["children"]
+    assert {chart["props"]["id"]["station"] for chart in charts} == {
+        LOCATION.station_id,
+        TARFALA.station_id,
+    }
+    messages = [message["props"]["children"] for message in result["forecast-status"]["children"]]
+    assert any(LOCATION.name in message and "future steps saved" in message for message in messages)
+    assert any(TARFALA.name in message and "FAILED" in message for message in messages)
+    pd.testing.assert_frame_equal(saved, forecast_frame(context, TARFALA.station_id))
