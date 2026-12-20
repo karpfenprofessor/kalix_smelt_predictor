@@ -3,6 +3,19 @@
 # corrected values replace preliminary ones.
 archive_refresh_days = 30
 
+# SMHI SNOW1g point forecasts at the current observation-station coordinates.
+[[forecasts]]
+station = "179960"
+name = "Nikkaluokta A"
+longitude = 19.021199
+latitude = 67.852698
+
+[[forecasts]]
+station = "178970"
+name = "Tarfala A"
+longitude = 18.610118
+latitude = 67.912350
+
 [[series]]
 provider = "smhi"
 station = "179960"

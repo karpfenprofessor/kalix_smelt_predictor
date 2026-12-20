@@ -17,9 +17,11 @@ from kalix.analysis.catchment_geometry import (
     full_catchment_geometry,
 )
 from kalix.analysis.hypsometry import compute_elevation_layers, geometry_bounds
+from kalix.core.config import ForecastLocation
 from kalix.core.models import Catchment, CatchmentElevation, CatchmentMapLayers, SeriesSpec
 from kalix.providers.base import DataProvider, FetchMode, ProviderError, RawPayload
 from kalix.providers.copernicus.dem import DemWindow, decode_window
+from kalix.providers.smhi.forecast import SmhiForecastProvider
 from kalix.storage import IngestInfo, RawArchive, TimeSeriesStore, sha256_bytes
 
 
@@ -71,6 +73,27 @@ class SeriesReport:
 
 
 @dataclass(frozen=True)
+class ForecastReport:
+    station_id: str
+    name: str
+    steps: int = 0
+    error: str | None = None
+    # Forecast replacement counts are not observation insert/update counts.
+    inserted: int = 0
+    updated: int = 0
+
+    @property
+    def ok(self) -> bool:
+        return self.error is None
+
+    def summary(self) -> str:
+        prefix = f"Forecast {self.name} ({self.station_id})"
+        if self.error:
+            return f"{prefix}: FAILED – {self.error}; previous future forecast retained."
+        return f"{prefix}: {self.steps} future steps saved (latest snapshot only)."
+
+
+@dataclass(frozen=True)
 class CatchmentRebuildReport:
     provider: str
     station_id: str
@@ -93,6 +116,7 @@ class SyncService:
         archive_refresh_days: int = 30,
         dem_fetch: Callable[[tuple[float, float, float, float]], DemWindow] | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        forecast_provider: SmhiForecastProvider | None = None,
     ) -> None:
         self.store = store
         self.providers = providers
@@ -100,6 +124,27 @@ class SyncService:
         self.archive_refresh = timedelta(days=archive_refresh_days)
         self.dem_fetch = dem_fetch
         self.clock = clock
+        self.forecast_provider = forecast_provider
+
+    def sync_forecasts(self, locations: Iterable[ForecastLocation]) -> list[ForecastReport]:
+        locations = list(locations)
+        now = self.clock()
+        self.store.prune_forecasts(now, [location.station_id for location in locations])
+        reports = []
+        for location in locations:
+            try:
+                if self.forecast_provider is None:
+                    raise ProviderError("No forecast provider configured.")
+                snapshot = self.forecast_provider.fetch(location, now)
+                if not self.store.replace_forecast(location.station_id, snapshot):
+                    raise ProviderError("SMHI returned an older forecast issue.")
+            except ProviderError as error:
+                reports.append(ForecastReport(location.station_id, location.name, error=str(error)))
+            else:
+                reports.append(
+                    ForecastReport(location.station_id, location.name, steps=len(snapshot.frame))
+                )
+        return reports
 
     def provider_for(self, spec: SeriesSpec) -> DataProvider:
         try:

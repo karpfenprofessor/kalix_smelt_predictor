@@ -14,9 +14,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import duckdb
 import pandas as pd
+
+if TYPE_CHECKING:
+    from kalix.providers.smhi.forecast import ForecastSnapshot
 
 from kalix.core.models import (
     Catchment,
@@ -28,7 +32,7 @@ from kalix.core.models import (
     validate_observations,
 )
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 
 class StoreLockedError(RuntimeError):
@@ -112,6 +116,65 @@ class TimeSeriesStore:
             return self._con.execute(sql, params or []).df()
 
     # -- catalog -------------------------------------------------------------------
+    def prune_forecasts(self, now: datetime, station_ids: Sequence[str] | None = None) -> None:
+        with self._lock:
+            if station_ids is None:
+                self._con.execute(
+                    "DELETE FROM forecast_steps WHERE valid_at <= ?", [_naive_utc(now)]
+                )
+            elif station_ids:
+                self._con.execute(
+                    "DELETE FROM forecast_steps WHERE valid_at <= ? AND station_id IN "
+                    "(SELECT unnest(?))",
+                    [_naive_utc(now), list(station_ids)],
+                )
+
+    def replace_forecast(self, station_id: str, snapshot: ForecastSnapshot) -> bool:
+        """Atomically replace a snapshot; never roll back to an older SMHI issue."""
+        frame = snapshot.frame.copy()
+        for column in ("valid_at", "interval_start"):
+            frame[column] = pd.to_datetime(frame[column], utc=True).dt.tz_localize(None)
+        frame.insert(0, "station_id", station_id)
+        with self._lock:
+            self._con.register("_forecast_frame", frame)
+            self._con.execute("BEGIN TRANSACTION")
+            try:
+                previous = self._con.execute(
+                    "SELECT created_at FROM forecast_snapshots WHERE station_id = ?", [station_id]
+                ).fetchone()
+                if previous and previous[0] > _naive_utc(snapshot.created_at):
+                    self._con.execute("ROLLBACK")
+                    return False
+                self._con.execute("DELETE FROM forecast_steps WHERE station_id = ?", [station_id])
+                self._con.execute(
+                    """INSERT OR REPLACE INTO forecast_snapshots VALUES (?, ?, ?, ?, ?, ?)""",
+                    [
+                        station_id,
+                        _naive_utc(snapshot.created_at),
+                        _naive_utc(snapshot.reference_at),
+                        _naive_utc(snapshot.fetched_at),
+                        snapshot.longitude,
+                        snapshot.latitude,
+                    ],
+                )
+                self._con.execute("INSERT INTO forecast_steps SELECT * FROM _forecast_frame")
+                self._con.execute("COMMIT")
+            except Exception:
+                self._con.execute("ROLLBACK")
+                raise
+            finally:
+                self._con.unregister("_forecast_frame")
+        return True
+
+    def read_forecast(self, station_id: str, now: datetime) -> pd.DataFrame:
+        """Return only future steps with issue metadata; stored timestamps are UTC."""
+        return self._query(
+            """SELECT s.*, m.created_at, m.reference_at, m.fetched_at, m.longitude, m.latitude
+               FROM forecast_steps s JOIN forecast_snapshots m USING (station_id)
+               WHERE s.station_id = ? AND s.valid_at > ? ORDER BY s.valid_at""",
+            [station_id, _naive_utc(now)],
+        )
+
     def register_series(self, spec: SeriesSpec, meta: SeriesMeta) -> None:
         with self._lock:
             self._con.execute(

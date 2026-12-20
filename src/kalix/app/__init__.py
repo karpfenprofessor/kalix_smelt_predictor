@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dash import Dash, dcc, html
 
-from kalix.app import data_page, prep_page, snow_page, viewer
+from kalix.app import data_page, models_page, prep_page, snow_page, viewer
 from kalix.context import AppContext
 
 CSS = """
@@ -27,6 +27,10 @@ header p { margin:2px 0 0; color:var(--muted); font-size:13px; }
 .controls label { font-weight:600; margin-top:8px; }
 .output { background:#fff; border:1px solid var(--line); border-radius:8px; padding:10px;
           min-width:0; }
+.forecast-toolbar { display:flex; justify-content:flex-end; align-items:center;
+                    gap:10px; padding:4px 8px; }
+.forecast-toolbar button { flex-shrink:0; }
+.forecast-card + .forecast-card { margin-top:16px; }
 .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:6px 0; }
 .grow { flex:1; }
 .num { width:80px; }
@@ -88,7 +92,11 @@ def create_app(context: AppContext) -> Dash:
                                         value="source-data",
                                         children=viewer.layout(context),
                                     ),
-                                    dcc.Tab(label="Models", value="models", children=[]),
+                                    dcc.Tab(
+                                        label="Models",
+                                        value="models",
+                                        children=models_page.layout(context),
+                                    ),
                                 ],
                             ),
                         ),
@@ -105,11 +113,14 @@ def create_app(context: AppContext) -> Dash:
                         ),
                     ],
                 ),
+                # Shared across tabs so forecast callbacks can always read sync updates.
+                dcc.Store(id="data-refresh", data=0),
             ]
         )
 
     app.layout = serve_layout
     viewer.register(app, context)
+    models_page.register(app, context)
     snow_page.register(app, context)
     prep_page.register(app, context)
     data_page.register(app, context)

@@ -27,7 +27,7 @@ from kalix.analysis.snow import SnowParameters, SnowZone
 from kalix.analysis.snow_scenarios import ScenarioConfig, ScenarioResult, run_scenarios
 from kalix.context import AppContext
 from kalix.core.models import SeriesSpec
-from kalix.sync.service import SeriesReport
+from kalix.sync.service import ForecastReport, SeriesReport
 
 
 @dataclass(frozen=True)
@@ -175,11 +175,27 @@ def prepare_all(
 
 
 def sync_and_prepare(
-    context: AppContext, specs: list[SeriesSpec], *, force_full: bool = False
-) -> tuple[list[SeriesReport], list[PreparationReport]]:
-    """Sync the given series, then rebuild the preparation from the stored data."""
-    reports = context.sync.sync(specs, force_full=force_full)
+    context: AppContext,
+    specs: list[SeriesSpec],
+    *,
+    force_full: bool = False,
+    include_forecasts: bool = True,
+) -> tuple[list[SeriesReport | ForecastReport], list[PreparationReport]]:
+    """Sync observations and current forecasts, then rebuild observation preparation."""
+    reports: list[SeriesReport | ForecastReport] = list(
+        context.sync.sync(specs, force_full=force_full)
+    )
+    if include_forecasts:
+        reports.extend(context.sync.sync_forecasts(context.catalog.forecasts))
     return reports, prepare_all(context)
+
+
+def forecast_frame(context: AppContext, station_id: str, now=None) -> pd.DataFrame:
+    """Forecasts bypass the historical preparation window and are never gap-filled."""
+    frame = context.store.read_forecast(station_id, now or context.sync.clock())
+    for column in ("valid_at", "interval_start", "created_at", "reference_at", "fetched_at"):
+        frame[column] = pd.to_datetime(frame[column], utc=True)
+    return frame
 
 
 def preparation_source(context: AppContext, alias: str) -> pd.Series:
