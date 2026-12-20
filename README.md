@@ -32,23 +32,17 @@ DuckDB allows only one writing process: while the app is running, the CLI report
 
 ## Interface
 
-- **Chart Viewer** – two sub-tabs: *Source Data* contains the existing chart controls;
-  *Models* shows a weather forecast chart for Nikkaluokta A and Tarfala A, each combining
-  a temperature line (left axis, °C) and precipitation bars (right axis, mm per interval).
-  Its sidebar matches Source Data: an observation-series checklist, date range, August–July
-   winter presets and a **Full prepared period** button. Dates are shared between the
-   two tabs and filter the new catchment temperature candle chart and elevation heatmap
-   below the forecasts; the series checklist does not alter these band estimates.
-  The weather forecasts are independent of these filters: both stations always show their
-  full available future period. Each forecast has a top-right **Reload forecast** button,
-  which fetches and redraws only that station, with a success/error message beside it.
-  The button is disabled while loading and remains available when no forecast is saved.
-  In *Source Data*, choose series and
-  period, plus winter presets
-  (each 1 August to 31 July of the following year: the current winter and the five before it).
-  One chart per unit; gaps stay visible as breaks; the original quality code is shown in
-  the tooltip. Source Data shows only prepared data (period and prepared temperatures from the data
-  preparation); the "Full prepared period" button sets the period to the stored window.
+- **Chart Viewer** – three sub-tabs:
+  - *Source Data* shows prepared time series, with one chart per unit. Choose the series
+    and dates; gaps stay visible as breaks, and tooltips show the original quality codes.
+  - *Models* shows the catchment temperature candle chart and elevation-band heatmap.
+    Models and Source Data share dates, August–July winter presets (the current winter
+    and the five before it), and a **Full prepared period** button that restores the stored window.
+  - *Forecast* shows the full available future period for Nikkaluokta A and Tarfala A
+    without filters. Each chart combines a temperature line (left axis, °C) and precipitation
+    bars (right axis, mm per interval). Its **Reload forecast** button fetches and redraws
+    only that station, with a success/error message beside it. The button is disabled while
+    loading and remains available when no forecast is saved.
 - **Data preparation** – gaps in the temperature series: source per day as a calendar, gap
   list with outcome, height-offset model (coefficients, offset curve, residual deviation),
   holdout error. "Prepare" recomputes.
@@ -148,7 +142,7 @@ forecast runs, raw forecast files or forecast revisions are archived. A failed o
 response preserves the previous snapshot's future steps; older issues cannot replace newer
 ones. An expired forecast displays an empty-state message until the next successful sync.
 
-The Models charts use native forecast timestamps in **UTC**, independent of the historical
+The Forecast charts use native forecast timestamps in **UTC**, independent of the historical
 preparation window. Each chart shows issue/fetch times and the actual grid coordinates.
 Steps become coarser later in the forecast. Precipitation (`kg/m²`, equivalent to mm of
 water) is a total from `intervalParametersStartTime` to the valid time, **not mm/hour**.
@@ -301,7 +295,7 @@ atomically, removing obsolete dates and bands. Missing geometry/elevations are r
 without preventing station preparation. After rebuilding catchment elevations, run
 preparation again to regenerate temperatures.
 
-Below the forecasts in **Chart Viewer → Models**, a candle shows the coldest and warmest
+In **Chart Viewer → Models**, a candle shows the coldest and warmest
 **band daily means**, with a tick for the area-weighted catchment mean. This is a spatial
 range, **not** overnight minimum/afternoon maximum or a confidence interval. If any band
 is missing, that day's candle is omitted; the heatmap still shows available bands.

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dash import Dash, dcc, html
 
-from kalix.app import data_page, models_page, prep_page, snow_page, viewer
+from kalix.app import data_page, forecast_page, models_page, prep_page, snow_page, viewer
 from kalix.context import AppContext
 
 CSS = """
@@ -97,6 +97,11 @@ def create_app(context: AppContext) -> Dash:
                                         value="models",
                                         children=models_page.layout(context),
                                     ),
+                                    dcc.Tab(
+                                        label="Forecast",
+                                        value="forecast",
+                                        children=forecast_page.layout(context),
+                                    ),
                                 ],
                             ),
                         ),
@@ -121,6 +126,7 @@ def create_app(context: AppContext) -> Dash:
     app.layout = serve_layout
     viewer.register(app, context)
     models_page.register(app, context)
+    forecast_page.register(app, context)
     snow_page.register(app, context)
     prep_page.register(app, context)
     data_page.register(app, context)

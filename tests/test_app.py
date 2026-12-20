@@ -88,13 +88,13 @@ def test_app_builds_layout_with_three_tabs(context):
     assert len(app.callback_map) >= 4
 
 
-def test_chart_viewer_has_source_data_and_models_subtabs(context):
+def test_chart_viewer_has_source_data_models_and_forecast_subtabs(context):
     app = create_app(context)
     subtabs = app.layout().children[1].children[0].children
     assert subtabs.id == "viewer-subtabs"
     assert subtabs.value == "source-data"
-    assert [tab.label for tab in subtabs.children] == ["Source Data", "Models"]
-    source_data, models = subtabs.children
+    assert [tab.label for tab in subtabs.children] == ["Source Data", "Models", "Forecast"]
+    source_data, models, forecast = subtabs.children
     assert source_data.value == "source-data"
     controls, output = source_data.children.children
     assert controls.children[1].id == "viewer-series"
@@ -104,11 +104,13 @@ def test_chart_viewer_has_source_data_and_models_subtabs(context):
     assert models.children.className == "page"
     controls, output = models.children.children
     assert controls.className == "controls"
-    assert controls.children[1].id == "models-series"
-    assert controls.children[3].id == "models-period"
+    assert controls.children[1].id == "models-period"
     assert output.className == "output"
-    assert output.children[0].id == "models-charts"
-    assert output.children[2].children.id == "models-band-temperature"
+    _, band_chart = output.children
+    assert band_chart.children.id == "models-band-temperature"
+    assert forecast.value == "forecast"
+    assert forecast.children.className == "page single"
+    assert forecast.children.children.className == "output"
 
 
 def test_preparation_persists_catchment_band_temperatures(context, served):
