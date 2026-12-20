@@ -1,8 +1,7 @@
 """Live checks against SMHI Open Data. Run explicitly with: pytest -m network"""
 
-import json
-
 import pytest
+from shapely.geometry import shape
 
 from kalix.core.models import SeriesSpec, validate_observations
 from kalix.providers import FetchMode
@@ -32,7 +31,11 @@ def test_live_kaalasjarvi_catchment_geometry():
     catchment = result.catchment
     assert catchment.upstream_area_km2 == pytest.approx(1472.5, rel=0.05)
     assert 60 <= catchment.polygon_count <= 75
-    assert len(json.dumps(catchment.geometry)) < 300_000
+    geometry = shape(catchment.geometry)
+    assert geometry.geom_type == "MultiPolygon"
+    assert not geometry.is_empty
+    assert geometry.is_valid
+    assert catchment.geometry_method == "full-resolution-v1"
     longitudes = [x for poly in catchment.geometry["coordinates"] for x, _ in poly[0]]
     assert 17 < min(longitudes) and max(longitudes) < 21
 

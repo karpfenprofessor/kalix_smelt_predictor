@@ -68,6 +68,11 @@ def test_store_roundtrip_replacement_date_filter_and_candle(tmp_path):
     with TimeSeriesStore(path) as store:
         saved = store.read_band_temperatures("2020-01-02", "2020-01-02")
         assert len(saved) == 3
+        assert saved.set_index("lower_m")["method"].to_dict() == {
+            0: "extrapolated",
+            500: "interpolated",
+            1000: "extrapolated",
+        }
         figure = band_temperature_figure(saved)
         candle, heatmap = figure.data
         expected = saved["temperature_c"]
@@ -76,7 +81,8 @@ def test_store_roundtrip_replacement_date_filter_and_candle(tmp_path):
         assert candle.error_y.array[0] == pytest.approx(expected.max() - mean)
         assert candle.error_y.arrayminus[0] == pytest.approx(mean - expected.min())
         assert len(heatmap.y) == 3
-        assert "extrapolated" in str(heatmap.customdata)
+        assert heatmap.customdata is None
+        assert heatmap.hoverinfo == "skip"
         # A failed replacement must preserve the previous complete dataset.
         with pytest.raises(duckdb.BinderException):
             store.replace_band_temperatures(
