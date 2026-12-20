@@ -819,30 +819,16 @@ def band_temperature_figure(frame):
             col=1,
         )
         labels = [f"{lower:g}–{details.loc[lower, 'upper_m']:g} m" for lower in bands.columns]
-        provenance = []
-        for lower in bands.columns:
-            rows = group.loc[group["lower_m"] == lower].set_index("date").reindex(bands.index)
-            provenance.append(
-                (
-                    rows["method"]
-                    + "; lower station: "
-                    + rows["low_source"]
-                    + "; upper station: "
-                    + rows["high_source"]
-                ).tolist()
-            )
         figure.add_trace(
             go.Heatmap(
                 x=bands.index,
                 y=labels,
                 z=bands.to_numpy().T,
-                customdata=provenance,
                 colorscale="RdBu_r",
                 zmid=0,
                 colorbar={"title": "°C", "len": 0.45, "y": 0.22},
                 name=name,
-                hoverongaps=False,
-                hovertemplate="%{x|%Y-%m-%d}<br>%{y}: %{z:.2f} °C<br>%{customdata}<extra></extra>",
+                hoverinfo="skip",
             ),
             row=2,
             col=1,
