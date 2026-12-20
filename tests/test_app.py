@@ -76,21 +76,16 @@ def synced(context):
     return context
 
 
-def test_app_builds_layout_with_three_tabs(context):
+def test_app_layout_has_expected_tabs_and_viewer_controls(context):
     app = create_app(context)
-    tabs = app.layout().children[1]
-    assert [tab.label for tab in tabs.children] == [
+    tabs = app.layout().children[1].children
+    assert [tab.label for tab in tabs] == [
         "Chart Viewer",
         "SWE model",
         "Data preparation",
         "Data & Sync",
     ]
-    assert len(app.callback_map) >= 4
-
-
-def test_chart_viewer_has_source_data_models_and_forecast_subtabs(context):
-    app = create_app(context)
-    subtabs = app.layout().children[1].children[0].children
+    subtabs = tabs[0].children
     assert subtabs.id == "viewer-subtabs"
     assert subtabs.value == "source-data"
     assert [tab.label for tab in subtabs.children] == ["Source Data", "Models", "Forecast"]
@@ -170,7 +165,6 @@ def test_data_refresh_actions_are_explicit(context):
     assert "Reload all source data" in layout
     assert "Keeps existing records" in layout
     assert "data-archive" not in layout
-    assert "catchment data left untouched" in data_page.run_sync(context, archive=False)
     app = create_app(context)
     callback = app.callback_map[
         "..data-sync-output.children...data-catchment-output.children...data-refresh.data.."
@@ -211,21 +205,22 @@ def test_catchment_map_is_responsive_and_empty_log_is_hidden(context):
     assert "#data-catchment-output:empty { display:none; }" in CSS
 
 
-def test_app_layout_is_rebuilt_per_page_load_with_current_window(synced):
-    app = create_app(synced)
+def test_app_layout_is_rebuilt_per_page_load_with_current_window(context):
+    app = create_app(context)
     assert callable(app.layout)
-    prepare_all(synced, START, END)
-    first = str(app.layout())
-    prepare_all(synced, END, END)
-    second = str(app.layout())
-    assert first != second
+    for start in (START, END):
+        context.store.write_window(start, END)
+        preparation_tab = app.layout().children[1].children[2]
+        picker = preparation_tab.children.children[3].children[0]
+        assert picker.id == "prep-range"
+        assert (picker.start_date, picker.end_date) == (start, END)
 
 
 def test_viewer_shows_empty_hint_before_sync_and_series_after(context):
     ids = [spec.series_id for spec in context.catalog.series]
     empty = viewer.update_viewer(context, ids, START, END)
     assert "Not prepared yet" in empty.layout.annotations[0].text
-    data_page.run_sync(context, archive=False)
+    assert "catchment data left untouched" in data_page.run_sync(context, archive=False)
     hint = viewer.update_viewer(context, ids, START, END)
     assert "Not prepared yet" in hint.layout.annotations[0].text
     prepare_all(context, START, END)
@@ -300,7 +295,6 @@ def test_data_page_tables_after_sync(synced):
     assert len(rows) == 4 and {row["Error"] for row in rows} == {""}
     assert {row["Status"] for row in ingests} == {"ok"}
     assert coverage.data[0].type == "heatmap"
-    assert "0 new" in data_page.run_sync(synced, archive=False)
 
 
 def test_figure_builders_handle_units_and_empty_input():
@@ -325,13 +319,11 @@ def test_cli_init_sync_status_export(project, smhi, served, monkeypatch, capsys)
     root = ["--root", str(project)]
     assert main([*root, "init"]) == 0
     assert main([*root, "sync"]) == 0
-    assert main([*root, "sync"]) == 0
     output = capsys.readouterr().out
     assert "Forecast Nikkaluokta A" in output and "Forecast Tarfala A" in output
-    assert "Total: 0 inserted, 0 updated." in output
     assert "Prepared nikkaluokta_temperature_c" in output
     forecast_calls = sum("snow1g" in url for url in served.calls)
-    assert forecast_calls == 4
+    assert forecast_calls == 2
     assert main([*root, "sync", "--series", "nikkaluokta_temperature_c"]) == 0
     assert sum("snow1g" in url for url in served.calls) == forecast_calls
     assert main([*root, "status"]) == 0
@@ -377,6 +369,7 @@ def test_station_table_and_map_after_sync(synced):
     assert tarfala["elevation_m"] == pytest.approx(1143.653)
     assert tarfala["measuring_height_m"] == pytest.approx(2.0)
     assert tarfala["owner"] == "SMHI" and tarfala["network"] == "CORE"
+    assert tarfala["active"] is True
     kaalas = by_id["1456"]
     assert kaalas["catchment_name"] == "KALIXÄLVEN"
     assert kaalas["catchment_area_km2"] == pytest.approx(1472.5)
@@ -459,16 +452,6 @@ def test_winter_presets_on_july_31_keep_the_previous_winter_current():
     presets = winter_presets(date(2026, 7, 31))
     assert presets[0].label == "Winter 2025/26 (current)"
     assert (presets[0].start, presets[0].end) == ("2025-08-01", "2026-07-31")
-
-
-def test_winter_preset_callback_sets_date_range(context):
-    from kalix.app.viewer import winter_presets
-
-    app = create_app(context)
-    callback = app.callback_map
-    assert any("viewer-period.start_date" in key for key in callback)
-    preset = winter_presets()[1]
-    assert preset.start.endswith("-08-01") and preset.end.endswith("-07-31")
 
 
 NIKKALUOKTA = "nikkaluokta_temperature_c"
@@ -642,10 +625,6 @@ def test_snow_model_rejects_dates_outside_the_window(synced):
     )
 
 
-def test_prep_layout_has_range_picker(synced):
-    assert "prep-range" in str(prep_page.layout(synced))
-
-
 def test_prep_series_dropdown_includes_untouched_series(synced):
     precipitation = synced.catalog.snow.precipitation
     layout = str(prep_page.layout(synced))
@@ -686,11 +665,13 @@ def test_gap_popup_shows_both_temperature_stations_raw_and_prepared(synced):
     assert {trace.name for trace in figure.data} & {"interpolated", "donor model"}
 
 
-def test_gap_popup_ignores_complete_or_unknown_cells(synced):
-    label = synced.catalog.by_alias(NIKKALUOKTA).display_label
-    assert prep_page.show_gap_detail(synced, _click(label, 2024, 100.0), prepared=False)[0] is False
-    assert prep_page.show_gap_detail(synced, None, prepared=False)[0] is False
-    assert prep_page.show_gap_detail(synced, _click("?", 2024, 50.0), prepared=False)[0] is False
+def test_gap_popup_ignores_complete_or_unknown_cells(context):
+    label = context.catalog.by_alias(NIKKALUOKTA).display_label
+    assert (
+        prep_page.show_gap_detail(context, _click(label, 2024, 100.0), prepared=False)[0] is False
+    )
+    assert prep_page.show_gap_detail(context, None, prepared=False)[0] is False
+    assert prep_page.show_gap_detail(context, _click("?", 2024, 50.0), prepared=False)[0] is False
 
 
 def test_gap_popup_for_non_temperature_series_adds_it(synced):

@@ -121,13 +121,6 @@ def test_reparse_reapplies_archived_payloads_without_changes(service, served):
     assert all(r.status == "ingested" and r.inserted == 0 and r.updated == 0 for r in reports)
 
 
-def test_station_description_is_stored_on_sync(service, served):
-    service.sync([TEMP])
-    row = service.store.stations().set_index("station_id").loc["178970"]
-    assert row["owner"] == "SMHI" and row["network"] == "CORE"
-    assert bool(row["active"]) is True
-
-
 def test_failing_station_description_is_a_note_not_a_failure(service, served):
     del served.responses["2/station/178970.json"]
     report = service.sync([TEMP])[0]
