@@ -1,14 +1,13 @@
-"""Latest SMHI weather forecasts, one chart per configured station."""
+"""Station forecasts and prepared catchment elevation-band temperatures."""
 
 import pandas as pd
-from dash import ALL, Dash, Input, Output, ctx, dcc, html
-from dash.exceptions import PreventUpdate
+from dash import Dash, Input, Output, ctx, dcc, html
 
-from kalix.app.figures import forecast_figure
+from kalix.app.figures import band_temperature_figure, forecast_figure
 from kalix.app.viewer import full_range, winter_presets
 from kalix.context import AppContext
 from kalix.core.config import ForecastLocation
-from kalix.services import forecast_frame
+from kalix.services import band_temperature_frame, forecast_frame
 
 
 def reload_forecast(context: AppContext, station_id: str):
@@ -60,6 +59,11 @@ def update_models(context: AppContext):
     ] or [html.P("No forecast locations configured.")]
 
 
+def update_band_temperatures(context: AppContext, start=None, end=None):
+    """Build the historical band chart without recalculating any temperatures."""
+    return band_temperature_figure(band_temperature_frame(context, start, end))
+
+
 def layout(context: AppContext):
     today = pd.Timestamp.today().normalize()
     window = full_range(context)
@@ -89,7 +93,8 @@ def layout(context: AppContext):
                         display_format="YYYY-MM-DD",
                     ),
                     html.Div(
-                        "Filters are reserved for future model charts. "
+                        "Dates are shared with Source Data and apply to catchment temperatures. "
+                        "The series checklist does not change the band estimates. "
                         "Weather forecasts always show the full available future period "
                         "for both stations, independently of these controls. Times are UTC.",
                         className="hint",
@@ -110,7 +115,16 @@ def layout(context: AppContext):
             ),
             html.Div(
                 className="output",
-                children=html.Div(id="models-charts", children=update_models(context)),
+                children=[
+                    html.Div(id="models-charts", children=update_models(context)),
+                    html.P(
+                        "The daily candle spans estimated band means, not night/day extremes. "
+                        "Its tick is the area-weighted catchment mean. Estimates outside the "
+                        "station elevations are less certain; gaps are not filled.",
+                        className="hint",
+                    ),
+                    dcc.Loading(dcc.Graph(id="models-band-temperature")),
+                ],
             ),
         ],
     )
@@ -118,22 +132,15 @@ def layout(context: AppContext):
 
 def register(app: Dash, context: AppContext) -> None:
     @app.callback(
-        Output("models-period", "start_date"),
-        Output("models-period", "end_date"),
-        Input({"type": "models-winter", "index": ALL}, "n_clicks"),
-        Input("models-full-range", "n_clicks"),
-        prevent_initial_call=True,
+        Output("models-band-temperature", "figure"),
+        Input("models-period", "start_date"),
+        Input("models-period", "end_date"),
+        Input("viewer-subtabs", "value"),
+        Input("prep-messages", "children"),
+        Input("data-refresh", "data"),
     )
-    def _period(_winters, _full):
-        if ctx.triggered_id == "models-full-range":
-            window = full_range(context)
-            if window is None:
-                raise PreventUpdate
-            return window
-        if not isinstance(ctx.triggered_id, dict):
-            raise PreventUpdate
-        preset = winter_presets()[ctx.triggered_id["index"]]
-        return preset.start, preset.end
+    def _bands(start, end, _tab, _preparation, _refresh):
+        return update_band_temperatures(context, start, end)
 
     for location in context.catalog.forecasts:
         _register_forecast(app, context, location)

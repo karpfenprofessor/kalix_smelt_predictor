@@ -229,3 +229,24 @@ CREATE TABLE IF NOT EXISTS station_catchment_maps (
     created_at TIMESTAMP NOT NULL,
     PRIMARY KEY (provider, station_id)
 );
+CREATE TABLE IF NOT EXISTS band_temperature_runs (
+    provider VARCHAR NOT NULL,
+    station_id VARCHAR NOT NULL,
+    prepared_at TIMESTAMP NOT NULL,
+    metadata VARCHAR NOT NULL,
+    PRIMARY KEY (provider, station_id)
+);
+
+CREATE TABLE IF NOT EXISTS band_temperatures (
+    provider VARCHAR NOT NULL,
+    station_id VARCHAR NOT NULL,
+    label_date DATE NOT NULL,
+    lower_m DOUBLE NOT NULL,
+    upper_m DOUBLE NOT NULL,
+    area_fraction DOUBLE NOT NULL,
+    temperature_c DOUBLE,
+    method VARCHAR NOT NULL,
+    low_source VARCHAR NOT NULL,
+    high_source VARCHAR NOT NULL,
+    PRIMARY KEY (provider, station_id, label_date, lower_m)
+);

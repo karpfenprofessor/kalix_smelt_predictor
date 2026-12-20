@@ -36,7 +36,9 @@ DuckDB allows only one writing process: while the app is running, the CLI report
   *Models* shows a weather forecast chart for Nikkaluokta A and Tarfala A, each combining
   a temperature line (left axis, °C) and precipitation bars (right axis, mm per interval).
   Its sidebar matches Source Data: an observation-series checklist, date range, August–July
-  winter presets and a **Full prepared period** button, reserved for future model charts.
+   winter presets and a **Full prepared period** button. Dates are shared between the
+   two tabs and filter the new catchment temperature candle chart and elevation heatmap
+   below the forecasts; the series checklist does not alter these band estimates.
   The weather forecasts are independent of these filters: both stations always show their
   full available future period. Each forecast has a top-right **Reload forecast** button,
   which fetches and redraws only that station, with a success/error message beside it.
@@ -185,7 +187,7 @@ It is fetched only with **Reload all source data**, never during normal sync, an
 for elevation analysis and mapping – the snow model does not use it.
 Failures or a missing match only add a note to the sync log.
 
-**Catchment elevation and map bands** (display only): sync reads the
+**Catchment elevation and map bands** (also used for prepared band temperatures): sync reads the
 Copernicus GLO-30 DEM (30 m, COG tiles on AWS Open Data, `copernicus-dem-30m.s3.amazonaws.com`)
 inside the catchment's bounding box, archives that window as a GeoTIFF under
 `data/raw/copernicus/<sha256>.tif`. This rectangular window is masked with the
@@ -225,7 +227,7 @@ Source reload needs internet, `rasterio` and `shapely`.
 Data © DLR e.V. and © Airbus Defence and Space GmbH, provided under the
 Copernicus licence.
 
-The schema version is 8. Existing databases are upgraded automatically when opened.
+The schema version is 10. Existing databases are upgraded automatically when opened.
 
 ### Adding a new provider
 
@@ -277,6 +279,42 @@ the overview.
 
 The SWE model uses the prepared temperatures by default; "Raw data" switches back.
 Precipitation and discharge stay unchanged.
+
+### Catchment temperature by elevation
+
+Preparation also estimates a daily mean temperature at the midpoint of each populated
+50 m elevation band in the configured discharge station's catchment. It uses the two
+temperature stations assigned to the snow zones and their recorded station elevations.
+Between the stations, temperatures are interpolated from that day's prepared readings,
+preserving inversions. Outside them, the nearer station's daily reading anchors a smooth
+seasonal elevation gradient (intercept plus two annual harmonics), fitted to differences
+on days when **both station values were observed**, inside the preparation window.
+At least `min_overlap_days` (normally 60) observed pairs and a full-rank fit are required.
+Otherwise extrapolated bands remain missing; no default lapse rate is substituted.
+If either prepared station value is missing, all bands for that day remain missing.
+
+`band_temperatures` stores date, band bounds, area fraction, estimated temperature,
+interpolation/extrapolation method and both input source flags. `band_temperature_runs`
+stores station identities/elevations, seasonal coefficients, observed pair count, period
+and catchment/DEM hashes. Each preparation replaces the entire derived band dataset
+atomically, removing obsolete dates and bands. Missing geometry/elevations are reported
+without preventing station preparation. After rebuilding catchment elevations, run
+preparation again to regenerate temperatures.
+
+Below the forecasts in **Chart Viewer → Models**, a candle shows the coldest and warmest
+**band daily means**, with a tick for the area-weighted catchment mean. This is a spatial
+range, **not** overnight minimum/afternoon maximum or a confidence interval. If any band
+is missing, that day's candle is omitted; the heatmap still shows available bands.
+The heatmap shows each band's daily estimate and its input sources on hover. Models and
+Source Data share the selected dates and winter/full-period presets; forecasts remain
+independent and continue showing the full available future period.
+
+These are approximate elevation-based estimates, especially outside the station heights.
+Two stations cannot separate elevation effects from local weather, valley inversions,
+aspect or wind; short preparation windows can poorly constrain the seasonal cycle.
+The estimates use the recorded station elevations, not a reconstruction of historical
+station moves. They are stored for future elevation-band snow modeling; the current SWE
+model remains unchanged.
 
 ## SWE model
 

@@ -158,7 +158,7 @@ class Catchment:
 
 @dataclass(frozen=True)
 class CatchmentElevation:
-    """Area-weighted elevation distribution of a stored catchment (display only).
+    """Area-weighted elevation distribution for display and band temperature preparation.
 
     ``band_edges_m`` has one more entry than ``area_fractions``; the fractions sum to 1.
     ``catchment_sha256`` ties the result to the catchment outline it was computed from.

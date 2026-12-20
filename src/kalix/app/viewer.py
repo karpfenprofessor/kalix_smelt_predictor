@@ -136,20 +136,32 @@ def register(app: Dash, context: AppContext) -> None:
     @app.callback(
         Output("viewer-period", "start_date"),
         Output("viewer-period", "end_date"),
+        Output("models-period", "start_date"),
+        Output("models-period", "end_date"),
         Input({"type": "viewer-winter", "index": ALL}, "n_clicks"),
         Input("viewer-full-range", "n_clicks"),
+        Input({"type": "models-winter", "index": ALL}, "n_clicks"),
+        Input("models-full-range", "n_clicks"),
+        Input("viewer-period", "start_date"),
+        Input("viewer-period", "end_date"),
+        Input("models-period", "start_date"),
+        Input("models-period", "end_date"),
         prevent_initial_call=True,
     )
-    def _winter(_clicks, _full):
-        if ctx.triggered_id == "viewer-full-range":
+    def _winter(_clicks, _full, _model_clicks, _model_full, start, end, model_start, model_end):
+        trigger = ctx.triggered_id
+        if trigger in ("viewer-full-range", "models-full-range"):
             window = full_range(context)
             if window is None:
                 raise PreventUpdate
-            return window
-        if not isinstance(ctx.triggered_id, dict):
+            return *window, *window
+        if trigger in ("viewer-period", "models-period"):
+            window = (start, end) if trigger == "viewer-period" else (model_start, model_end)
+            return *window, *window
+        if not isinstance(trigger, dict):
             raise PreventUpdate
-        preset = winter_presets()[ctx.triggered_id["index"]]
-        return preset.start, preset.end
+        preset = winter_presets()[trigger["index"]]
+        return preset.start, preset.end, preset.start, preset.end
 
     @app.callback(
         Output("viewer-graph", "figure"),

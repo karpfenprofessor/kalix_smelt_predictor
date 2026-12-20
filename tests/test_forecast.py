@@ -244,7 +244,7 @@ def test_models_period_callbacks_use_prepared_range_and_same_winter_presets(fore
     context = forecast_context
     context.store.write_window("2020-01-01", "2020-01-31")
     app = create_app(context)
-    output = "..models-period.start_date...models-period.end_date.."
+    output = next(key for key in app.callback_map if "viewer-period.start_date" in key)
     inputs = app.callback_map[output]["inputs"]
     client = app.server.test_client()
     for trigger, expected in (
@@ -253,18 +253,28 @@ def test_models_period_callbacks_use_prepared_range_and_same_winter_presets(fore
             json.dumps({"index": 0, "type": "models-winter"}, separators=(",", ":")) + ".n_clicks",
             (winter_presets()[0].start, winter_presets()[0].end),
         ),
+        ("viewer-period.start_date", ("2020-01-03", "2020-01-15")),
+        ("models-period.end_date", ("2020-01-05", "2020-01-20")),
     ):
         response = client.post(
             "/_dash-update-component",
             json={
                 "output": output,
                 "outputs": [
+                    {"id": "viewer-period", "property": "start_date"},
+                    {"id": "viewer-period", "property": "end_date"},
                     {"id": "models-period", "property": "start_date"},
                     {"id": "models-period", "property": "end_date"},
                 ],
                 "inputs": [
                     {**inputs[0], "value": [1] * len(winter_presets())},
                     {**inputs[1], "value": 1},
+                    {**inputs[2], "value": [1] * len(winter_presets())},
+                    {**inputs[3], "value": 1},
+                    {**inputs[4], "value": "2020-01-03"},
+                    {**inputs[5], "value": "2020-01-15"},
+                    {**inputs[6], "value": "2020-01-05"},
+                    {**inputs[7], "value": "2020-01-20"},
                 ],
                 "state": [],
                 "changedPropIds": [trigger],
@@ -273,6 +283,7 @@ def test_models_period_callbacks_use_prepared_range_and_same_winter_presets(fore
         assert response.status_code == 200
         dates = response.json["response"]["models-period"]
         assert (dates["start_date"], dates["end_date"]) == expected
+        assert response.json["response"]["viewer-period"] == dates
 
 
 def test_reload_forecast_only_fetches_and_updates_its_station(forecast_context, routes, clock):

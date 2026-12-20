@@ -5,10 +5,11 @@ They combine store reads with pure analysis functions so UI callbacks stay thin.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import pandas as pd
 
+from kalix.analysis.band_temperature import band_temperatures
 from kalix.analysis.coverage import Gap, completeness, gap_window, gap_windows, summarize
 from kalix.analysis.forcing import ForcingGapError, build_forcing, latest_complete_start
 from kalix.analysis.preparation import (
@@ -42,6 +43,7 @@ class PreparationReport:
     holdout_bias: float | None
     holdout_pairs: int
     fit: OffsetFit
+    band_summary: str = ""
 
     def summary(self) -> str:
         error = (
@@ -53,7 +55,7 @@ class PreparationReport:
             f"{self.alias} (Donor {self.donor_alias}): {self.observed_days} observed, "
             f"{self.interpolated_days} interpolated, "
             f"{self.regression_days} modeled from donor, "
-            f"{self.missing_days} open{error}"
+            f"{self.missing_days} open{error}{self.band_summary}"
         )
 
 
@@ -171,7 +173,70 @@ def prepare_all(
         )
     if window is not None and reports:
         context.store.write_window(window[0], window[1])
+    band_summary = _prepare_bands(context, computed)
+    if reports:
+        reports[0] = replace(reports[0], band_summary=f"\n{band_summary}")
     return reports
+
+
+def _prepare_bands(context: AppContext, computed: list) -> str:
+    """Use the two configured snow temperature stations and cached catchment bands."""
+    snow = context.catalog.snow
+    aliases = list(dict.fromkeys(zone.temperature for zone in snow.zones)) if snow else []
+    prepared = {target.alias: (target, result.frame) for target, _, result in computed}
+    results, messages = [], []
+    if len(aliases) != 2 or any(alias not in prepared for alias in aliases):
+        context.store.replace_band_temperatures([])
+        return "Band temperatures unavailable: configure two prepared snow temperature stations."
+    stations = []
+    for alias in aliases:
+        spec, frame = prepared[alias]
+        station = context.store.station(spec.provider, spec.station_id)
+        if not station or pd.isna(station.get("elevation_m")):
+            context.store.replace_band_temperatures([])
+            return "Band temperatures unavailable: station elevations are missing."
+        stations.append((station["elevation_m"], spec, frame))
+    stations.sort(key=lambda item: item[0])
+    (low_m, low_spec, low), (high_m, high_spec, high) = stations
+    discharge = context.catalog.by_alias(snow.discharge) if snow.discharge else None
+    for (provider, station_id), elevation in context.store.catchment_elevations().items():
+        if discharge is None or (provider, station_id) != (
+            discharge.provider,
+            discharge.station_id,
+        ):
+            continue
+        try:
+            frame, metadata = band_temperatures(
+                low,
+                high,
+                low_m,
+                high_m,
+                elevation["band_edges_m"],
+                elevation["area_fractions"],
+                context.catalog.preparation.min_overlap_days,
+            )
+        except ValueError as error:
+            messages.append(f"Band temperatures unavailable: {error}")
+            continue
+        metadata.update(
+            low_series=low_spec.series_id,
+            high_series=high_spec.series_id,
+            elevation_sha256=elevation["sha256"],
+            catchment_sha256=elevation["catchment_sha256"],
+            start=str(frame["label_date"].min().date()),
+            end=str(frame["label_date"].max().date()),
+        )
+        results.append((provider, station_id, frame, metadata))
+        missing = frame["temperature_c"].isna().sum()
+        messages.append(
+            f"Band temperatures {station_id}: {len(frame)} daily band values, {missing} missing."
+        )
+        if metadata["seasonal_coefficients_c_per_m"] is None:
+            messages.append("Insufficient observed pairs for seasonal extrapolation.")
+    context.store.replace_band_temperatures(results)
+    return "\n".join(messages) or (
+        "Band temperatures unavailable: load catchment elevation data first."
+    )
 
 
 def sync_and_prepare(
@@ -196,6 +261,16 @@ def forecast_frame(context: AppContext, station_id: str, now=None) -> pd.DataFra
     for column in ("valid_at", "interval_start", "created_at", "reference_at", "fetched_at"):
         frame[column] = pd.to_datetime(frame[column], utc=True)
     return frame
+
+
+def band_temperature_frame(context: AppContext, start=None, end=None) -> pd.DataFrame:
+    """Read persisted band estimates within the global preparation window."""
+    window = context.store.read_window()
+    if window is None:
+        return context.store.read_band_temperatures().iloc[:0]
+    first = max(pd.Timestamp(start), window[0]) if start else window[0]
+    last = min(pd.Timestamp(end), window[1]) if end else window[1]
+    return context.store.read_band_temperatures(first, last)
 
 
 def preparation_source(context: AppContext, alias: str) -> pd.Series:

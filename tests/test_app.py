@@ -107,7 +107,59 @@ def test_chart_viewer_has_source_data_and_models_subtabs(context):
     assert controls.children[1].id == "models-series"
     assert controls.children[3].id == "models-period"
     assert output.className == "output"
-    assert output.children.id == "models-charts"
+    assert output.children[0].id == "models-charts"
+    assert output.children[2].children.id == "models-band-temperature"
+
+
+def test_preparation_persists_catchment_band_temperatures(context, served):
+    from datetime import UTC, datetime
+
+    from kalix.core.models import CatchmentElevation
+
+    # The generic CSV fixture gives every weather station the same elevation.
+    for url, content in served.responses.items():
+        if "/station/179960/" in url and isinstance(content, bytes):
+            served.responses[url] = content.replace(b";1143.653;", b";500;")
+    data_page.run_sync(context, archive=False)
+    store = context.store
+    before = store.read_long([spec.series_id for spec in context.catalog.series])
+    store.save_catchment_elevation(
+        CatchmentElevation(
+            provider="smhi",
+            station_id="1456",
+            band_edges_m=(0, 500, 1000, 1500),
+            area_fractions=(0.2, 0.5, 0.3),
+            min_m=100,
+            mean_m=800,
+            median_m=800,
+            max_m=1490,
+            area_km2=100,
+            cell_count=100,
+            void_cells=0,
+            source="test",
+            sha256="dem",
+            catchment_sha256="boundary",
+            fetched_at=datetime.now(UTC),
+        )
+    )
+    reports = prepare_all(context, START, END)
+    assert "daily band values" in reports[0].summary()
+    bands = store.read_band_temperatures()
+    assert len(bands) == len(pd.date_range(START, END)) * 3
+    assert bands["temperature_c"].notna().all()
+    assert set(bands["low_source"]) == {"observed"}
+    prepare_all(context, "2024-06-01", "2024-08-31")
+    bands = store.read_band_temperatures()
+    assert bands["date"].min() == pd.Timestamp("2024-06-01")
+    assert bands["date"].max() == pd.Timestamp("2024-08-31")
+    from kalix.app.models_page import update_band_temperatures
+
+    chart = update_band_temperatures(context, "2024-06-02", "2024-06-03")
+    assert len(chart.data) == 2
+    assert len(chart.data[0].x) == 2
+    pd.testing.assert_frame_equal(
+        before, store.read_long([spec.series_id for spec in context.catalog.series])
+    )
 
 
 def test_data_refresh_actions_are_explicit(context):

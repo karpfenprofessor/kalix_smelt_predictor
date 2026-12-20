@@ -769,3 +769,90 @@ def preparation_figure(source: pd.Series) -> go.Figure:
         legend={"orientation": "h", "y": 1.12, "x": 0},
     )
     return figure
+
+
+def band_temperature_figure(frame):
+    """Spatial range of daily means, not daily minimum/maximum air temperature."""
+    if frame.empty:
+        return empty_figure(
+            "No band temperatures – run Data preparation with catchment elevations."
+        )
+    figure = make_subplots(
+        rows=2,
+        cols=1,
+        shared_xaxes=True,
+        vertical_spacing=0.12,
+        subplot_titles=(
+            "Daily temperature range across elevation bands",
+            "Daily mean temperature by elevation band",
+        ),
+    )
+    for (provider, station), group in frame.groupby(["provider", "station_id"]):
+        bands = group.pivot(index="date", columns="lower_m", values="temperature_c").sort_index()
+        details = group.drop_duplicates("lower_m").set_index("lower_m").loc[bands.columns]
+        complete = bands.notna().all(axis=1)
+        cold = bands.min(axis=1).where(complete)
+        warm = bands.max(axis=1).where(complete)
+        mean = bands.mul(details["area_fraction"], axis=1).sum(axis=1).where(complete)
+        name = f"{provider}:{station}"
+        figure.add_trace(
+            go.Scatter(
+                x=bands.index,
+                y=mean,
+                mode="markers",
+                marker={"symbol": "line-ew", "size": 8, "color": "#2a6fdb"},
+                error_y={
+                    "type": "data",
+                    "symmetric": False,
+                    "array": warm - mean,
+                    "arrayminus": mean - cold,
+                    "width": 4,
+                    "thickness": 2,
+                },
+                name=f"{name} range / area-weighted mean",
+                customdata=list(zip(cold, warm, strict=True)),
+                hovertemplate="%{x|%Y-%m-%d}<br>Mean %{y:.2f} °C"
+                "<br>Coldest %{customdata[0]:.2f} °C"
+                "<br>Warmest %{customdata[1]:.2f} °C<extra></extra>",
+            ),
+            row=1,
+            col=1,
+        )
+        labels = [f"{lower:g}–{details.loc[lower, 'upper_m']:g} m" for lower in bands.columns]
+        provenance = []
+        for lower in bands.columns:
+            rows = group.loc[group["lower_m"] == lower].set_index("date").reindex(bands.index)
+            provenance.append(
+                (
+                    rows["method"]
+                    + "; lower station: "
+                    + rows["low_source"]
+                    + "; upper station: "
+                    + rows["high_source"]
+                ).tolist()
+            )
+        figure.add_trace(
+            go.Heatmap(
+                x=bands.index,
+                y=labels,
+                z=bands.to_numpy().T,
+                customdata=provenance,
+                colorscale="RdBu_r",
+                zmid=0,
+                colorbar={"title": "°C", "len": 0.45, "y": 0.22},
+                name=name,
+                hoverongaps=False,
+                hovertemplate="%{x|%Y-%m-%d}<br>%{y}: %{z:.2f} °C<br>%{customdata}<extra></extra>",
+            ),
+            row=2,
+            col=1,
+        )
+    figure.add_hline(y=0, line_dash="dot", line_color="gray", row=1, col=1)
+    figure.update_yaxes(title_text="Daily mean (°C)", row=1, col=1)
+    figure.update_layout(
+        height=800,
+        template="plotly_white",
+        title="Catchment temperature by elevation",
+        legend={"orientation": "h", "y": 1.12},
+    )
+    return figure

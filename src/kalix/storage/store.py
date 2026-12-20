@@ -32,7 +32,7 @@ from kalix.core.models import (
     validate_observations,
 )
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 
 class StoreLockedError(RuntimeError):
@@ -827,6 +827,47 @@ class TimeSeriesStore:
         if frame.empty:
             return None
         return pd.Timestamp(frame.at[0, "s"]), pd.Timestamp(frame.at[0, "e"])
+
+    def replace_band_temperatures(self, results: list[tuple]) -> None:
+        """Replace all derived bands and their provenance together, including obsolete runs."""
+        with self._lock:
+            con = self._con
+            con.execute("BEGIN TRANSACTION")
+            try:
+                con.execute("DELETE FROM band_temperatures")
+                con.execute("DELETE FROM band_temperature_runs")
+                for provider, station_id, frame, metadata in results:
+                    con.register(
+                        "band_frame", frame.assign(provider=provider, station_id=station_id)
+                    )
+                    try:
+                        con.execute("""
+                            INSERT INTO band_temperatures
+                            SELECT provider, station_id, CAST(label_date AS DATE),
+                                   lower_m, upper_m, area_fraction, temperature_c,
+                                   method, low_source, high_source FROM band_frame
+                        """)
+                    finally:
+                        con.unregister("band_frame")
+                    con.execute(
+                        "INSERT INTO band_temperature_runs VALUES (?, ?, ?, ?)",
+                        [provider, station_id, _now(), json.dumps(metadata)],
+                    )
+                con.execute("COMMIT")
+            except BaseException:
+                con.execute("ROLLBACK")
+                raise
+
+    def read_band_temperatures(self, start=None, end=None) -> pd.DataFrame:
+        return self._query(
+            """
+            SELECT *, label_date::TIMESTAMP AS date FROM band_temperatures
+            WHERE (?::DATE IS NULL OR label_date >= ?::DATE)
+              AND (?::DATE IS NULL OR label_date <= ?::DATE)
+            ORDER BY provider, station_id, label_date, lower_m
+        """,
+            [start, start, end, end],
+        )
 
     def preparation_models(self) -> pd.DataFrame:
         return self._query("SELECT * FROM preparation_models ORDER BY series_id")
