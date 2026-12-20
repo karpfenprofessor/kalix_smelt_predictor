@@ -17,7 +17,7 @@ From the project root in PowerShell:
 
 Open [http://127.0.0.1:8050](http://127.0.0.1:8050). The first sync downloads the full
 observation history. If `uv` is on your `PATH`, use it in place of `.\.tools\uv.exe`.
-While the app is running, use **Data & Sync** for updates: DuckDB allows one writing process.
+While the app is running, use **Data → Stations** for updates: DuckDB allows one writing process.
 
 ## What you can do
 
@@ -32,29 +32,33 @@ While the app is running, use **Data & Sync** for updates: DuckDB allows one wri
   blank; no filling or recalculation is performed. Snowfall is not included. The chart follows
   the shared date controls. Browsing never recalculates; modeled values outside the saved run
   stay blank.
-- **Data preparation:** Choose a date window, inspect temperature gaps and how they were filled,
-  and review model error from leave-one-year-out validation.
 - **Catchment Snowpack:** Configure a degree-day snow model for the prepared elevation bands.
   Explicitly recalculate and replace daily snow storage and liquid water input in DuckDB.
-- **Data & Sync:** Update data, inspect station details and observation coverage, and view the
-  catchment map and elevation distribution.
+- **Data:** Update data and inspect station details in **Stations**, view the catchment map and
+  elevation distribution in **Catchment**, and inspect observation coverage in **Quality**.
+  In **Preparation**, choose a date window, inspect temperature gaps and how they were filled, and
+  review model error from leave-one-year-out validation.
 
 ## Updating and exporting data
 
-| In the app | CLI equivalent | What it does |
-| --- | --- | --- |
-| **Sync station data** | `kalix sync` | Updates observations, station details, and forecasts; reruns preparation. |
-| **Reload all source data** | `kalix sync --archive` | Also reloads the full observation archives and fetches catchment boundaries and elevation data. Existing records are retained. |
-| **Rebuild catchment from saved data** | `kalix rebuild-catchments` | Rebuilds the boundary and elevation layers offline; keeps the previous results if the rebuild fails. Rerun preparation afterward to update band temperatures. |
+| In the app | What it does |
+| --- | --- |
+| **Stations → Sync station data** | Updates observations, station details, and forecasts. |
+| **Stations → Reload station archives** | Downloads the full observation archives and updates station details and forecasts. Existing records are retained. |
+| **Catchment → Reload catchment sources** | Fetches a fresh SMHI SVAR 2022 boundary and Copernicus GLO-30 elevation data, then rebuilds the map and elevation bands. Use this for the first catchment load. |
+| **Catchment → Rebuild from saved data** | Rebuilds the boundary and elevation layers offline from the saved source files. Both catchment actions keep the previous results if they fail. |
+| **Preparation → Prepare** | Recomputes prepared temperatures and elevation-band temperatures from the stored raw observations. The date pickers are limited to the common span of the raw observation series. |
 
-Use **Reload all source data** to load the catchment map and elevation data for the first time.
-Normal sync leaves them unchanged. Catchment boundaries come from SMHI SVAR 2022 and elevation
-from the Copernicus GLO-30 DEM. The OpenTopoMap basemap requires internet access.
+Stations and Catchment updates leave preparation for the **Prepare** action. Each job shows its
+current step and continues if you switch tabs. The OpenTopoMap basemap requires internet access.
 
 Other commands (prefix with `.\.tools\uv.exe run`):
 
 - `kalix status` — show observation coverage and recent syncs.
+- `kalix sync` — update observations, station details, and forecasts, then rerun preparation.
+- `kalix sync --archive` — also force full observation archives and reload catchment sources.
 - `kalix sync --series a,b` — update only the selected observation series, without forecasts.
+- `kalix rebuild-catchments` — rebuild the catchment from saved files offline.
 - `kalix prepare` — rerun preparation; use `--from` and `--to` to change the stored date window.
 - `kalix reparse` — reprocess locally archived observations, for example after a parser fix.
 - `kalix export out.csv` or `kalix export out.parquet` — export a wide daily table of observations.
@@ -92,7 +96,7 @@ Configure one shared melt factor and the snow, rain, and melt temperature thresh
 Between the snow/rain thresholds, the snow fraction changes linearly. Melt is limited to
 available snow, including today's snowfall.
 
-**Recalculate Snowpack** uses the exact start and end dates selected in **Data preparation**,
+**Recalculate Snowpack** uses the exact start and end dates selected in **Data → Preparation**,
 without trimming to summer or to precipitation availability. Winter labels run August 1–July 31;
 partial winters are included. Initial SWE is zero on the preparation start date, so the initial
 period is sensitive to unknown existing snow. Storage carries across August 1 without resetting.

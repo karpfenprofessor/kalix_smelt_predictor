@@ -98,12 +98,14 @@ class CatchmentRebuildReport:
     provider: str
     station_id: str
     error: str | None = None
+    notes: tuple[str, ...] = ()
 
     def summary(self) -> str:
         prefix = f"{self.provider}:{self.station_id}"
         if self.error:
-            return f"{prefix}: kept previous catchment data – {self.error}"
-        return f"{prefix}: rebuilt full-resolution boundary, elevation statistics and map bands."
+            return f"{prefix}: saved catchment data unchanged – {self.error}"
+        result = f"{prefix}: rebuilt full-resolution boundary, elevation statistics and map bands."
+        return " ".join((result, *self.notes))
 
 
 class SyncService:
@@ -126,12 +128,19 @@ class SyncService:
         self.clock = clock
         self.forecast_provider = forecast_provider
 
-    def sync_forecasts(self, locations: Iterable[ForecastLocation]) -> list[ForecastReport]:
+    def sync_forecasts(
+        self,
+        locations: Iterable[ForecastLocation],
+        *,
+        on_location: Callable[[str], None] | None = None,
+    ) -> list[ForecastReport]:
         locations = list(locations)
         now = self.clock()
         self.store.prune_forecasts(now, [location.station_id for location in locations])
         reports = []
-        for location in locations:
+        for index, location in enumerate(locations, 1):
+            if on_location:
+                on_location(f"{index} of {len(locations)} · {location.name}")
             try:
                 if self.forecast_provider is None:
                     raise ProviderError("No forecast provider configured.")
@@ -167,12 +176,28 @@ class SyncService:
             return FetchMode.FULL
         return FetchMode.INCREMENTAL
 
-    def sync(self, specs: Iterable[SeriesSpec], *, force_full: bool = False) -> list[SeriesReport]:
+    def sync(
+        self,
+        specs: Iterable[SeriesSpec],
+        *,
+        force_full: bool = False,
+        reload_catchments: bool = True,
+        on_series: Callable[[str], None] | None = None,
+    ) -> list[SeriesReport]:
         specs = list(specs)
         self.register(specs)
-        return [self.sync_series(spec, force_full=force_full) for spec in specs]
+        reports = []
+        for index, spec in enumerate(specs, 1):
+            if on_series:
+                on_series(f"{index} of {len(specs)} · {spec.display_label}")
+            reports.append(
+                self.sync_series(spec, force_full=force_full, reload_catchment=reload_catchments)
+            )
+        return reports
 
-    def sync_series(self, spec: SeriesSpec, *, force_full: bool = False) -> SeriesReport:
+    def sync_series(
+        self, spec: SeriesSpec, *, force_full: bool = False, reload_catchment: bool = True
+    ) -> SeriesReport:
         mode = self.choose_mode(spec, force_full)
         report = SeriesReport(spec.series_id, mode)
         provider = self.provider_for(spec)
@@ -185,8 +210,14 @@ class SyncService:
         for payload in payloads:
             report.payloads.append(self._ingest(spec, provider, payload))
         self._refresh_station(spec, provider, report)
-        if force_full:
-            self._refresh_catchment(spec, provider, report)
+        if force_full and reload_catchment:
+            try:
+                result = self._reload_catchment(spec, provider, report.notes)
+            except ValueError as error:
+                report.notes.append(str(error))
+            else:
+                if result:
+                    report.notes.append(result)
         if mode is FetchMode.FULL and report.ok:
             self.store.mark_full_sync(spec.series_id, self.clock())
         return report
@@ -205,54 +236,85 @@ class SyncService:
             return
         self.store.update_station_details(station)
 
-    def _refresh_catchment(
-        self, spec: SeriesSpec, provider: DataProvider, report: SeriesReport
-    ) -> None:
-        """Explicitly reload catchment sources, keeping the previous pair on failure."""
+    def reload_catchment(
+        self, spec: SeriesSpec, progress: Callable[[str, str], None] | None = None
+    ) -> CatchmentRebuildReport:
+        """Fetch both sources for a gauge, without downloading its observation archive."""
+        key = (spec.provider, spec.station_id)
+        notes: list[str] = []
+        try:
+            self._reload_catchment(
+                spec, self.provider_for(spec), notes, require_elevation=True, progress=progress
+            )
+        except (ValueError, ProviderError) as error:
+            return CatchmentRebuildReport(*key, error=str(error))
+        return CatchmentRebuildReport(*key, notes=tuple(notes))
+
+    def _reload_catchment(
+        self,
+        spec: SeriesSpec,
+        provider: DataProvider,
+        notes: list[str],
+        *,
+        require_elevation: bool = False,
+        progress: Callable[[str, str], None] | None = None,
+    ) -> str | None:
+        """Build from fresh inputs and replace the saved products in one store operation."""
         fetch_catchment = getattr(provider, "fetch_catchment", None)
+        if progress:
+            progress("boundary", spec.display_label)
         if fetch_catchment is None:
-            return
+            if require_elevation:
+                raise ValueError("This provider does not supply catchment boundaries.")
+            return None
         station = self.store.station(spec.provider, spec.station_id)
         number = station.get("catchment_number") if station else None
         area = station.get("catchment_area_km2") if station else None
-        if number is None or area is None or pd.isna(number) or pd.isna(area):
-            return
+        if require_elevation and (pd.isna(number) or pd.isna(area)):
+            fetch_station = getattr(provider, "fetch_station", None)
+            if fetch_station is not None:
+                details = fetch_station(spec)
+                self.store.update_station_details(details)
+                number, area = details.catchment_number, details.catchment_area_km2
+        if pd.isna(number) or pd.isna(area):
+            if require_elevation:
+                raise ValueError("The gauge has no catchment number or upstream area.")
+            return None
         try:
             result = fetch_catchment(spec.station_id, int(number), float(area))
-            if result is None:
-                report.notes.append(
-                    f"No matching SMHI catchment for {area:g} km² (main catchment {int(number)})."
-                )
-                return
-            self.archive.save(provider.name, result.raw, ".json")
+            if result is not None:
+                self.archive.save(provider.name, result.raw, ".json")
         except (ProviderError, OSError, ValueError, ShapelyError) as error:
-            report.notes.append(f"Catchment geometry not updated: {error}")
-            return
-        report.notes.extend(result.notes)
-        derived = self._fetch_elevation(asdict(result.catchment), report)
-        if self.dem_fetch is not None and derived is None:
-            return
-        elevation, layers = derived if derived is not None else (None, None)
+            raise ValueError(f"Catchment geometry not updated: {error}") from error
+        if result is None:
+            raise ValueError(
+                f"No matching SMHI catchment for {area:g} km² (main catchment {int(number)})."
+            )
+        notes.extend(result.notes)
+        catchment = asdict(result.catchment)
+        if progress:
+            progress("elevation", spec.display_label)
+        if self.dem_fetch is None:
+            if require_elevation:
+                raise ValueError("No Copernicus elevation source is configured.")
+            elevation, layers = None, None
+        else:
+            try:
+                window = self.dem_fetch(geometry_bounds(catchment["geometry"]))
+                digest, _ = self.archive.save("copernicus", window.raw, ".tif")
+                if progress:
+                    progress("build", spec.display_label)
+                elevation, layers = self._derive_elevation(catchment, window, digest)
+            except (ProviderError, OSError, ValueError, ShapelyError) as error:
+                raise ValueError(f"Catchment elevation not updated: {error}") from error
+        if progress:
+            progress("save", spec.display_label)
         self.store.save_catchment_data(result.catchment, elevation, layers)
-        report.notes.append(
+        return (
             "Catchment boundary and elevation reloaded."
             if elevation is not None
             else "Catchment boundary reloaded; no elevation source configured."
         )
-
-    def _fetch_elevation(
-        self, catchment: dict, report: SeriesReport
-    ) -> tuple[CatchmentElevation, CatchmentMapLayers] | None:
-        """Download and calculate elevation before replacing any saved catchment data."""
-        if self.dem_fetch is None:
-            return None
-        try:
-            window = self.dem_fetch(geometry_bounds(catchment["geometry"]))
-            digest, _ = self.archive.save("copernicus", window.raw, ".tif")
-            return self._derive_elevation(catchment, window, digest)
-        except (ProviderError, OSError, ValueError, ShapelyError) as error:
-            report.notes.append(f"Catchment elevation not updated: {error}")
-            return None
 
     def _derive_elevation(
         self, catchment: dict, window: DemWindow, digest: str
@@ -289,32 +351,38 @@ class SyncService:
         )
         return elevation, layers
 
-    def rebuild_catchments(self) -> list[CatchmentRebuildReport]:
+    def rebuild_catchments(
+        self, progress: Callable[[str, str], None] | None = None
+    ) -> list[CatchmentRebuildReport]:
         """Rebuild from the two archived inputs only; never perform network requests."""
         elevations = self.store.catchment_elevations()
         reports = []
         for key, record in self.store.catchments().items():
+            label = f"{key[0]}:{key[1]}"
             try:
+                if progress:
+                    progress("archives", label)
                 if key not in elevations:
-                    raise ValueError("No saved DEM reference; use Reload all source data.")
+                    raise ValueError("No saved DEM reference.")
                 payload = json.loads(
                     self.archive.load(f"{record['provider']}/{record['sha256']}.json")
                 )
-                geometry = full_catchment_geometry(payload["features"])
                 previous = elevations[key]
                 raw = self.archive.load(f"copernicus/{previous['sha256']}.tif")
+                if progress:
+                    progress("build", label)
+                geometry = full_catchment_geometry(payload["features"])
                 data, transform = decode_window(raw)
                 west, south, east, north = array_bounds(*data.shape, transform)
                 gw, gs, ge, gn = geometry_bounds(geometry, padding=0)
                 if gw < west - 1e-9 or gs < south - 1e-9 or ge > east + 1e-9 or gn > north + 1e-9:
-                    raise ValueError(
-                        "Saved DEM does not cover the original boundary; "
-                        "use Reload all source data."
-                    )
+                    raise ValueError("Saved DEM does not cover the original boundary.")
                 updated = {**record, "geometry": geometry, "geometry_method": GEOMETRY_METHOD}
                 catchment = Catchment(**updated)
                 window = DemWindow(data, transform, raw, previous["source"])
                 elevation, layers = self._derive_elevation(updated, window, previous["sha256"])
+                if progress:
+                    progress("save", label)
                 self.store.save_catchment_data(catchment, elevation, layers)
             except (OSError, ValueError, KeyError, RuntimeError, ShapelyError) as error:
                 reports.append(CatchmentRebuildReport(*key, error=str(error)))

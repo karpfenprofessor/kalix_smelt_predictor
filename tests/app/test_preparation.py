@@ -1,10 +1,12 @@
 from dataclasses import replace
+from threading import Lock
 
 import pandas as pd
 import pytest
 
-from kalix.app import create_app, data_page, prep_page
-from kalix.app.prep_page import run_preparation, settings_text, update_prep
+from kalix.app import prep_page
+from kalix.app.data_jobs import JobProgress
+from kalix.app.prep_page import PREPARATION_STEPS, run_preparation, settings_text, update_prep
 from kalix.services import (
     default_window,
     preparation_gaps,
@@ -27,7 +29,7 @@ def test_preparation_persists_catchment_band_temperatures(context, served):
     for url, content in served.responses.items():
         if "/station/179960/" in url and isinstance(content, bytes):
             served.responses[url] = content.replace(b";1143.653;", b";500;")
-    data_page.run_sync(context, archive=False)
+    context.sync.sync(context.catalog.series)
     store = context.store
     before = store.read_long([spec.series_id for spec in context.catalog.series])
     store.save_catchment_elevation(
@@ -114,7 +116,9 @@ def test_preparation_fills_gaps_by_interpolation_regression_or_not_at_all(synced
 def test_preparation_tab_functions_show_summary_gaps_and_fits(synced):
     _relax_overlap(synced)
     _delete_days(synced, NIKKALUOKTA, "2024-07-10", "2024-07-19")
-    assert "Prepared" in run_preparation(synced, "2024-01-01", "2025-12-31")
+    job = JobProgress(Lock(), "Prepare", PREPARATION_STEPS)
+    run_preparation(synced, START, END, job)
+    assert synced.store.read_window() == (pd.Timestamp(START), pd.Timestamp(END))
     raw, prepared, summary, figure, gaps, fits = update_prep(synced, NIKKALUOKTA)
     assert len(raw.data) == 1 and len(prepared.data) == 1
     assert {trace.name for trace in figure.data} >= {"observed", "donor model"}
@@ -125,8 +129,6 @@ def test_preparation_tab_functions_show_summary_gaps_and_fits(synced):
     assert len(model) == 1 and model[0]["Status"] == "fitted"
     assert len(fits) == 2  # model table and offset curve
     assert prep_page.gap_rows(synced, NIKKALUOKTA)[0]["Outcome"] == "fully filled"
-    app = create_app(synced)
-    assert len(app.layout().children[1].children) == 4
 
 
 def test_preparation_window_cuts_data_and_is_reused(synced):
@@ -147,10 +149,13 @@ def test_preparation_window_cuts_data_and_is_reused(synced):
     assert synced.store.read_long([series_id])["label_date"].min() < pd.Timestamp("2024-06-01")
 
 
-def test_preparation_window_validation(synced):
-    assert "Error" in run_preparation(synced, "2024-06-01", "2024-01-01")
-    assert "Error" in run_preparation(synced, None, None)
-    assert "Error" in run_preparation(synced, "1990-01-01", "1990-02-01")
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [("2024-06-01", "2024-01-01"), (None, None), ("1990-01-01", "1990-02-01")],
+)
+def test_preparation_window_validation(synced, start, end):
+    with pytest.raises(ValueError):
+        run_preparation(synced, start, end, JobProgress(Lock(), "Prepare", PREPARATION_STEPS))
     assert synced.store.read_window() is None  # nothing stored after a failure
 
 
@@ -158,7 +163,21 @@ def test_default_window_is_common_overlap(synced):
     start, end = default_window(synced)
     table = synced.store.series_table()
     assert start == table["first_date"].max() and end == table["last_date"].min()
-    assert prep_page.window_dates(synced) == (f"{start:%Y-%m-%d}", f"{end:%Y-%m-%d}")
+    assert prep_page.date_picker_values(synced)[:4] == (START, END, START, END)
+
+
+def test_preparation_bounds_ignore_missing_values_and_disable_without_all_series(synced):
+    series_id = synced.catalog.by_alias(NIKKALUOKTA).series_id
+    with synced.store._lock:
+        synced.store._con.execute(
+            "UPDATE observations SET value=NULL WHERE series_id=? AND label_date=?",
+            [series_id, START],
+        )
+    synced.store.write_window(START, END)
+    first, last, start, end, disabled, _ = prep_page.date_picker_values(synced)
+    assert (first, last, start, end, disabled) == ("2024-05-02", END, "2024-05-02", END, False)
+    _delete_days(synced, NIKKALUOKTA, START, END)
+    assert prep_page.date_picker_values(synced)[:5] == (None, None, None, None, True)
 
 
 def test_windowed_coverage_uses_prepared_temperatures_and_raw_rest(synced):

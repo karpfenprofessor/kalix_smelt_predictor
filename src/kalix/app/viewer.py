@@ -123,11 +123,11 @@ def update_viewer(
     specs = [context.catalog.by_id(series_id) for series_id in series_ids]
     if context.store.read_window() is None:
         return empty_figure(
-            "Not prepared yet – choose a period under “Data preparation” and prepare."
+            "Not prepared yet – choose a period under Data → Preparation and click Prepare."
         )
     frame = prepared_view_frame(context, specs, start, end)
     if frame.empty or frame[[spec.alias for spec in specs]].isna().all().all():
-        return empty_figure("No data in the period – sync under “Data & Sync” if needed.")
+        return empty_figure("No data in the period – sync under Data → Stations if needed.")
     views = [SeriesView(spec.alias, spec.display_label, spec.info.unit) for spec in specs]
     return timeseries_figure(frame, views)
 

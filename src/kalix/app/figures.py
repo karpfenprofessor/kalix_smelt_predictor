@@ -42,7 +42,8 @@ def forecast_figure(frame: pd.DataFrame, station_name: str) -> go.Figure:
     """Native forecast steps; precipitation is an interval total, not an hourly rate."""
     if frame.empty:
         return empty_figure(
-            f"{station_name}: no future forecast saved.<br>Use Reload forecasts or Data & Sync."
+            f"{station_name}: no future forecast saved.<br>"
+            "Use Reload forecasts or sync under Data → Stations."
         )
     figure = make_subplots(specs=[[{"secondary_y": True}]])
     # Explicit UTC wall times avoid browser-local timezone changes on the axes.
@@ -720,7 +721,7 @@ def catchment_elevation_figure(elevation: dict | None, stations: Sequence[dict] 
     (records with ``name`` and ``elevation_m``) are marked as horizontal lines.
     """
     if not elevation:
-        return empty_figure("No elevation data – use Reload all source data.")
+        return empty_figure("No elevation data – use Reload catchment sources.")
     edges = np.asarray(elevation["band_edges_m"], dtype=float)
     fractions = np.asarray(elevation["area_fractions"], dtype=float)
     middles = (edges[:-1] + edges[1:]) / 2
@@ -974,7 +975,7 @@ def band_temperature_figure(frame):
     """Spatial range of daily means, not daily minimum/maximum air temperature."""
     if frame.empty:
         return empty_figure(
-            "No band temperatures – run Data preparation with catchment elevations."
+            "No band temperatures – run Prepare under Data → Preparation with catchment elevations."
         )
     figure = make_subplots(
         rows=2,

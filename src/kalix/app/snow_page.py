@@ -160,7 +160,7 @@ def layout(context: AppContext) -> html.Div:
                         className="notice",
                     ),
                     html.P(
-                        "Calculation uses the exact Data preparation window. "
+                        "Calculation uses the exact window set under Data → Preparation. "
                         "Winter labels run August 1 – July 31; partial winters are included.",
                         className="notice",
                     ),
@@ -281,8 +281,8 @@ def coverage_status(context: AppContext):
     blocked = bool(info["missing_temperatures"])
     if blocked:
         messages.append(
-            "Calculation is blocked by these gaps. Review the inputs or change the "
-            "Data preparation window; saved results remain unchanged."
+            "Calculation is blocked by these gaps. Review the inputs or change the window "
+            "under Data → Preparation; saved results remain unchanged."
         )
     return _messages(messages, error=blocked)
 
@@ -378,7 +378,6 @@ def register(app: Dash, context: AppContext) -> None:
     @app.callback(
         Output("snow-coverage", "children", allow_duplicate=True),
         Input("data-refresh", "data"),
-        Input("prep-refresh", "data"),
         prevent_initial_call=True,
     )
     def _coverage(*_):

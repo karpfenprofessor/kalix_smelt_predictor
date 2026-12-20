@@ -285,10 +285,10 @@ def test_refresh_stations_uses_stored_catchments(wfs, clock, project):
 
     context = open_context(project, providers={"smhi": make_provider(wfs, clock)})
     try:
-        _, figure = data_page.refresh_stations(context)
+        figure = data_page.refresh_station_map(context)
         assert "choroplethmap" not in [trace.type for trace in figure.data]
         context.sync.sync(context.catalog.series, force_full=True)
-        _, figure = data_page.refresh_stations(context)
+        figure = data_page.refresh_station_map(context)
         assert figure.data[0].type == "choroplethmap"
         assert len(figure.layout.updatemenus[0].buttons) == 2
     finally:

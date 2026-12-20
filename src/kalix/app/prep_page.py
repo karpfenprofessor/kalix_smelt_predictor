@@ -1,4 +1,4 @@
-"""Data-preparation tab: how each temperature day was obtained, gaps, and the donor model."""
+"""Preparation subtab: how each temperature day was obtained, gaps, and the donor model."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import pandas as pd
 from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
 from kalix.analysis.preparation import COEFFICIENT_NAMES, OffsetFit, offset_curve
+from kalix.app.data_jobs import DataJobs, JobProgress, action_panel
 from kalix.app.data_page import html_table
 from kalix.app.figures import (
     SeriesView,
@@ -20,7 +21,6 @@ from kalix.context import AppContext
 from kalix.core.config import PreparationConfig
 from kalix.services import (
     coverage_tables,
-    current_window,
     gap_at_day,
     gap_detail_frame,
     preparation_gaps,
@@ -28,6 +28,12 @@ from kalix.services import (
     prepare_all,
     windowed_coverage,
 )
+
+PREPARATION_STEPS = {
+    "validate": "Validate date range",
+    "temperatures": "Prepare station temperatures",
+    "bands": "Prepare elevation-band temperatures",
+}
 
 
 def _date(value) -> str:
@@ -151,22 +157,26 @@ def model_section(context: AppContext, alias: str) -> list:
     return children
 
 
-def run_preparation(context: AppContext, start: str | None = None, end: str | None = None) -> str:
+def run_preparation(context: AppContext, start: str | None, end: str | None, job: JobProgress):
+    job.step("validate")
     if not start or not end:
-        return "Error: Please choose the start and end of the period."
-    if pd.Timestamp(start) > pd.Timestamp(end):
-        return "Error: The start of the period is after its end."
-    try:
-        reports = prepare_all(context, start, end)
-    except ValueError as error:
-        return f"Error: {error}"
-    if not reports:
-        return "No preparation configured ([preparation] in config/catalog.toml)."
-    return "\n".join(
-        [
-            f"Prepared for {_date(start)} to {_date(end)}:",
-            *(report.summary() for report in reports),
-        ]
+        raise ValueError("Choose the start and end of the period.")
+    first, last = pd.Timestamp(start), pd.Timestamp(end)
+    if pd.isna(first) or pd.isna(last) or first > last:
+        raise ValueError("Choose a valid period with the start on or before the end.")
+    bounds = common_raw_span(context)
+    if bounds is None or not bounds[0] <= first <= last <= bounds[1]:
+        raise ValueError("Choose dates inside the common raw-data range.")
+    job.result("complete", f"{_date(first)} to {_date(last)}")
+    reports = prepare_all(context, first, last, progress=job.step)
+    job.log(*(report.summary() for report in reports))
+    if any(report.band_warning for report in reports):
+        job.result("warning", "Some elevation-band temperatures are unavailable. See details.")
+
+
+def common_raw_span(context: AppContext) -> tuple[pd.Timestamp, pd.Timestamp] | None:
+    return context.store.common_observation_span(
+        [spec.series_id for spec in context.catalog.series]
     )
 
 
@@ -272,10 +282,21 @@ def show_day_gap_detail(context: AppContext, click_data: dict | None, alias: str
     return True, title, [dcc.Graph(figure=figure)]
 
 
-def window_dates(context: AppContext) -> tuple[str | None, str | None]:
-    """Stored window, else the common overlap, as ISO dates for the picker."""
-    window = current_window(context)
-    return (None, None) if window is None else (_date(window[0]), _date(window[1]))
+def date_picker_values(context: AppContext):
+    bounds = common_raw_span(context)
+    if bounds is None:
+        return (
+            None,
+            None,
+            None,
+            None,
+            True,
+            ("The raw series have no common date range. Sync station data and check Quality."),
+        )
+    saved = context.store.read_window()
+    start, end = saved if saved and bounds[0] <= saved[0] <= saved[1] <= bounds[1] else bounds
+    first, last = map(_date, bounds)
+    return first, last, _date(start), _date(end), False, f"Common raw-data range: {first} to {last}"
 
 
 def update_prep(context: AppContext, alias: str | None):
@@ -304,36 +325,38 @@ def update_prep(context: AppContext, alias: str | None):
 def layout(context: AppContext) -> html.Div:
     config = context.catalog.preparation
     if config is None:
-        return html.Div(
-            "No [preparation] configuration in config/catalog.toml.", className="page single"
-        )
+        return html.Div("No [preparation] configuration in config/catalog.toml.")
     options = [
         {"label": context.catalog.by_alias(alias).display_label, "value": alias}
         for alias in (spec.alias for spec in context.catalog.series)
     ]
-    start, end = window_dates(context)
+    first, last, start, end, disabled, range_text = date_picker_values(context)
     return html.Div(
-        className="page single",
         children=[
-            html.H3("Current data"),
-            dcc.Graph(id="prep-raw-coverage"),
-            html.H3("Period"),
-            html.Div(
-                className="row",
-                children=[
+            action_panel(
+                "preparation",
+                "Prepare raw data",
+                [
                     dcc.DatePickerRange(
                         id="prep-range",
                         start_date=start,
                         end_date=end,
+                        min_date_allowed=first,
+                        max_date_allowed=last,
+                        disabled=disabled,
                         display_format="YYYY-MM-DD",
                         start_date_placeholder_text="From",
                         end_date_placeholder_text="To",
                     ),
-                    html.Button("Prepare", id="prep-run", className="primary"),
-                    html.Span(settings_text(config), className="hint"),
+                    html.Button("Prepare", id="prep-run", className="primary", disabled=disabled),
+                ],
+                [
+                    html.P(range_text, id="prep-range-status", className="hint"),
+                    html.P(settings_text(config), className="hint"),
                 ],
             ),
-            dcc.Loading(html.Pre(id="prep-messages", className="log")),
+            html.H3("Current data"),
+            dcc.Graph(id="prep-raw-coverage"),
             html.H3("Prepared data"),
             dcc.Graph(id="prep-coverage"),
             html.H3("Overview"),
@@ -371,28 +394,51 @@ def layout(context: AppContext) -> html.Div:
     )
 
 
-def register(app: Dash, context: AppContext) -> None:
+def register(app: Dash, context: AppContext, jobs: DataJobs) -> None:
     if context.catalog.preparation is None:
         return
 
     @app.callback(
-        Output("prep-messages", "children"),
+        Input("prep-run", "n_clicks"),
+        State("prep-range", "start_date"),
+        State("prep-range", "end_date"),
+        prevent_initial_call=True,
+    )
+    def _prepare(clicks, start, end):
+        if clicks:
+            jobs.start(
+                "preparation",
+                "Prepare raw data",
+                PREPARATION_STEPS,
+                lambda job: run_preparation(context, start, end, job),
+            )
+
+    @app.callback(
+        Output("prep-range", "min_date_allowed"),
+        Output("prep-range", "max_date_allowed"),
+        Output("prep-range", "start_date"),
+        Output("prep-range", "end_date"),
+        Output("prep-range", "disabled"),
+        Output("prep-run", "disabled"),
+        Output("prep-range-status", "children"),
+        Input("data-refresh", "data"),
+    )
+    def _date_range(_revision):
+        first, last, start, end, disabled, text = date_picker_values(context)
+        return first, last, start, end, disabled, disabled, text
+
+    @app.callback(
         Output("prep-raw-coverage", "figure"),
         Output("prep-coverage", "figure"),
         Output("prep-summary", "children"),
         Output("prep-heatmap", "figure"),
         Output("prep-gaps", "children"),
         Output("prep-fits", "children"),
-        Output("prep-refresh", "data"),
-        Input("prep-run", "n_clicks"),
         Input("prep-series", "value"),
-        State("prep-range", "start_date"),
-        State("prep-range", "end_date"),
+        Input("data-refresh", "data"),
     )
-    def _update(_clicks, alias, start, end):
-        message = run_preparation(context, start, end) if ctx.triggered_id == "prep-run" else ""
-        refreshed = pd.Timestamp.now().isoformat() if ctx.triggered_id == "prep-run" else no_update
-        return (message, *update_prep(context, alias), refreshed)
+    def _update(alias, _revision):
+        return update_prep(context, alias)
 
     @app.callback(
         Output("prep-modal", "className"),

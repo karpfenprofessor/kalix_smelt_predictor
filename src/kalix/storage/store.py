@@ -670,6 +670,25 @@ class TimeSeriesStore:
             """
         )
 
+    def common_observation_span(
+        self, series_ids: Sequence[str]
+    ) -> tuple[pd.Timestamp, pd.Timestamp] | None:
+        """Intersection of the non-null observation spans of all requested series."""
+        spans = self._query(
+            """
+            SELECT min(label_date)::TIMESTAMP AS first_date,
+                   max(label_date)::TIMESTAMP AS last_date
+            FROM observations
+            WHERE list_contains(?, series_id) AND value IS NOT NULL
+            GROUP BY series_id
+            """,
+            [list(series_ids)],
+        )
+        if spans.empty or len(spans) != len(set(series_ids)):
+            return None
+        start, end = spans["first_date"].max(), spans["last_date"].min()
+        return (start, end) if start <= end else None
+
     def read_long(
         self,
         series_ids: Sequence[str],

@@ -5,6 +5,7 @@ They combine store reads with pure analysis functions so UI callbacks stay thin.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from hashlib import sha256
 
@@ -46,6 +47,7 @@ class PreparationReport:
     holdout_pairs: int
     fit: OffsetFit
     band_summary: str = ""
+    band_warning: bool = False
 
     def summary(self) -> str:
         error = (
@@ -106,6 +108,8 @@ def prepare_all(
     context: AppContext,
     start: str | pd.Timestamp | None = None,
     end: str | pd.Timestamp | None = None,
+    *,
+    progress: Callable[[str, str], None] | None = None,
 ) -> list[PreparationReport]:
     """Recompute every configured preparation from the stored observations.
 
@@ -132,6 +136,8 @@ def prepare_all(
     for target_alias, donor_alias in config.donors:
         target = context.catalog.by_alias(target_alias)
         donor = context.catalog.by_alias(donor_alias)
+        if progress:
+            progress("temperatures", target.display_label)
         target_values = _cut(_daily_values(context, target), window)
         donor_values = _cut(_daily_values(context, donor), window)
         if target_values.dropna().empty:
@@ -175,28 +181,36 @@ def prepare_all(
         )
     if window is not None and reports:
         context.store.write_window(window[0], window[1])
-    band_summary = _prepare_bands(context, computed)
+    if progress:
+        progress("bands", "Using the saved catchment elevation bands.")
+    band_summary, band_warning = _prepare_bands(context, computed)
     if reports:
-        reports[0] = replace(reports[0], band_summary=f"\n{band_summary}")
+        reports[0] = replace(
+            reports[0], band_summary=f"\n{band_summary}", band_warning=band_warning
+        )
     return reports
 
 
-def _prepare_bands(context: AppContext, computed: list) -> str:
+def _prepare_bands(context: AppContext, computed: list) -> tuple[str, bool]:
     """Use the two configured snow temperature stations and cached catchment bands."""
     snow = context.catalog.snow
     aliases = list(dict.fromkeys(zone.temperature for zone in snow.zones)) if snow else []
     prepared = {target.alias: (target, result.frame) for target, _, result in computed}
     results, messages = [], []
+    warning = False
     if len(aliases) != 2 or any(alias not in prepared for alias in aliases):
         context.store.replace_band_temperatures([])
-        return "Band temperatures unavailable: configure two prepared snow temperature stations."
+        return (
+            "Band temperatures unavailable: configure two prepared snow temperature stations.",
+            True,
+        )
     stations = []
     for alias in aliases:
         spec, frame = prepared[alias]
         station = context.store.station(spec.provider, spec.station_id)
         if not station or pd.isna(station.get("elevation_m")):
             context.store.replace_band_temperatures([])
-            return "Band temperatures unavailable: station elevations are missing."
+            return "Band temperatures unavailable: station elevations are missing.", True
         stations.append((station["elevation_m"], spec, frame))
     stations.sort(key=lambda item: item[0])
     (low_m, low_spec, low), (high_m, high_spec, high) = stations
@@ -219,6 +233,7 @@ def _prepare_bands(context: AppContext, computed: list) -> str:
             )
         except ValueError as error:
             messages.append(f"Band temperatures unavailable: {error}")
+            warning = True
             continue
         metadata.update(
             low_series=low_spec.series_id,
@@ -235,10 +250,12 @@ def _prepare_bands(context: AppContext, computed: list) -> str:
         )
         if metadata["seasonal_coefficients_c_per_m"] is None:
             messages.append("Insufficient observed pairs for seasonal extrapolation.")
+            warning = True
     context.store.replace_band_temperatures(results)
-    return "\n".join(messages) or (
-        "Band temperatures unavailable: load catchment elevation data first."
+    summary = (
+        "\n".join(messages) or "Band temperatures unavailable: load catchment elevations first."
     )
+    return summary, warning or not results
 
 
 def sync_and_prepare(

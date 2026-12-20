@@ -5,6 +5,7 @@ from __future__ import annotations
 from dash import Dash, dcc, html
 
 from kalix.app import data_page, forecast_page, models_page, prep_page, snow_page, viewer
+from kalix.app.data_jobs import DataJobs
 from kalix.context import AppContext
 
 CSS = """
@@ -16,12 +17,38 @@ header h1 { font-size:20px; margin:0; }
 header p { margin:2px 0 0; color:var(--muted); font-size:13px; }
 .page { display:grid; grid-template-columns: 320px 1fr; gap:20px; padding:20px 24px; }
 .page.single { display:block; }
-.subtabs { margin-top:12px; }
 .subtabs .tab { font-size:14px; }
 .map-wrap { display:flex; flex-direction:column; }
 .map-canvas { position:relative; display:flex; flex:1 0 380px; min-height:380px; min-width:0; }
 .map-canvas .dash-graph { flex:1; min-height:380px; min-width:0; width:100%; }
-#data-catchment-output:empty { display:none; }
+.data-action-panel { max-width:860px; margin:16px auto 24px; padding:16px 20px;
+                     background:#fff; border:1px solid var(--line); border-radius:12px;
+                     text-align:center; }
+.data-action-panel h3 { margin:0 0 12px; }
+.data-action-fields { display:flex; flex-wrap:wrap; gap:8px; align-items:center;
+                      justify-content:center; border:0; margin:0; padding:0; min-width:0; }
+.data-action-fields button:disabled, .data-action-fields:disabled button {
+    opacity:.55; cursor:not-allowed;
+}
+.step-heading { margin:16px 0 8px; font-size:14px; font-weight:600; }
+.step-tracker { display:flex; flex-wrap:wrap; gap:8px; list-style:none; margin:0; padding:0; }
+.step-tracker li { display:flex; flex:1 1 144px; align-items:flex-start; gap:8px;
+                   padding:10px; text-align:left; border:1px solid var(--line);
+                   border-radius:8px; background:var(--bg); font-size:13px; }
+.step-text { display:grid; gap:3px; }
+.step-text small { color:var(--muted); overflow-wrap:anywhere; }
+.step-icon { flex:0 0 16px; height:16px; border:1px solid currentColor; border-radius:50%;
+             color:var(--muted); line-height:16px; text-align:center; }
+.step-tracker .step-running { border-color:var(--accent); background:#eff6ff; }
+.step-running .step-icon { border:2px solid #b4d2ff; border-top-color:var(--accent);
+                           box-sizing:border-box; animation:step-spin .8s linear infinite; }
+.step-complete .step-icon { color:#147447; }
+.step-warning .step-icon { color:#8a5700; }
+.step-failed .step-icon { color:#b42318; }
+.data-action-panel details { margin-top:10px; font-size:13px; }
+.data-action-panel details pre { text-align:left; overflow-wrap:anywhere; }
+@keyframes step-spin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .step-running .step-icon { animation:none; } }
 .controls { background:#fff; border:1px solid var(--line); border-radius:8px; padding:14px;
             display:flex; flex-direction:column; gap:6px; font-size:14px; align-self:start; }
 .controls label { font-weight:600; margin-top:8px; }
@@ -76,7 +103,7 @@ def create_app(context: AppContext) -> Dash:
                     ]
                 ),
                 dcc.Tabs(
-                    value="viewer",
+                    value="data",
                     children=[
                         dcc.Tab(
                             label="Chart Viewer",
@@ -109,18 +136,12 @@ def create_app(context: AppContext) -> Dash:
                             value="snow",
                             children=snow_page.layout(context),
                         ),
-                        dcc.Tab(
-                            label="Data preparation",
-                            value="prep",
-                            children=prep_page.layout(context),
-                        ),
-                        dcc.Tab(
-                            label="Data & Sync", value="data", children=data_page.layout(context)
-                        ),
+                        dcc.Tab(label="Data", value="data", children=data_page.layout(context)),
                     ],
                 ),
-                # Shared across tabs so forecast callbacks can always read sync updates.
-                dcc.Store(id="prep-refresh", data=0),
+                dcc.Interval(id="data-job-poll", interval=750),
+                dcc.Store(id="data-job-state"),
+                # Shared across tabs so consumers can see completed Data jobs.
                 dcc.Store(id="data-refresh", data=0),
             ]
         )
@@ -130,6 +151,8 @@ def create_app(context: AppContext) -> Dash:
     models_page.register(app, context)
     forecast_page.register(app, context)
     snow_page.register(app, context)
-    prep_page.register(app, context)
-    data_page.register(app, context)
+    jobs = DataJobs()
+    jobs.register(app)
+    prep_page.register(app, context, jobs)
+    data_page.register(app, context, jobs)
     return app

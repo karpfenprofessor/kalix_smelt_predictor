@@ -230,18 +230,34 @@ def test_dem_failure_only_adds_a_note(tmp_path, clock):
 @pytest.mark.integration
 def test_failed_reload_preserves_previous_boundary_and_elevation(elevation_service, monkeypatch):
     service = elevation_service
-    service.sync([FLOW], force_full=True)
+    stages = []
+
+    def progress(step, _detail):
+        stages.append(step)
+
+    assert service.reload_catchment(FLOW, progress).error is None
+    assert stages == ["boundary", "elevation", "build", "save"]
+    assert service.store.read_long([FLOW.series_id]).empty
     before_boundary = service.store.catchments()
     before_elevation = service.store.catchment_elevations()
+    before_maps = service.store.catchment_maps()
 
-    def failing(_bounds):
+    def failing(*_):
         raise ProviderError("DEM unreachable")
 
     monkeypatch.setattr(service, "dem_fetch", failing)
-    report = service.sync([FLOW], force_full=True)[0]
-    assert any("DEM unreachable" in note for note in report.notes)
+    stages.clear()
+    report = service.reload_catchment(FLOW, progress)
+    assert "DEM unreachable" in report.error
+    assert stages == ["boundary", "elevation"]
     assert service.store.catchments() == before_boundary
     assert service.store.catchment_elevations() == before_elevation
+    assert service.store.catchment_maps() == before_maps
+
+    monkeypatch.setattr(service.provider_for(FLOW), "fetch_catchment", failing)
+    stages.clear()
+    assert service.rebuild_catchments(progress)[0].error is None
+    assert stages == ["archives", "build", "save"]
 
 
 @pytest.mark.integration
@@ -311,6 +327,6 @@ def test_refresh_elevation_panel_states(elevation_service, project):
     try:
         figure, summary = data_page.refresh_elevation(context)
         assert "No elevation data" in figure.layout.annotations[0].text
-        assert "Reload all source data" in summary.children
+        assert "Reload catchment sources" in summary.children
     finally:
         context.close()

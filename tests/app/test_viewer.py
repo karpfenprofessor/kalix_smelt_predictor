@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from kalix.app import data_page, prep_page, viewer
+from kalix.app import prep_page, viewer
 from kalix.app.figures import (
     SeriesView,
     catchment_swe_figure,
@@ -21,7 +21,7 @@ def test_viewer_shows_empty_hint_before_sync_and_series_after(context):
     ids = [spec.series_id for spec in context.catalog.series]
     empty = viewer.update_viewer(context, ids, START, END)
     assert "Not prepared yet" in empty.layout.annotations[0].text
-    assert "catchment data left untouched" in data_page.run_sync(context, archive=False)
+    context.sync.sync(context.catalog.series)
     hint = viewer.update_viewer(context, ids, START, END)
     assert "Not prepared yet" in hint.layout.annotations[0].text
     prepare_all(context, START, END)
