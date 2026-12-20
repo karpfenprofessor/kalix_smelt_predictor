@@ -258,8 +258,15 @@ def snow_figure(
 def snowpack_figure(
     frame: pd.DataFrame, year: int, discharge_label: str | None = None
 ) -> go.Figure:
-    """One full August–July view of saved catchment SWE and observed river discharge."""
-    figure = make_subplots(specs=[[{"secondary_y": True}]])
+    """Saved winter storage, observed discharge, and daily catchment water inputs."""
+    figure = make_subplots(
+        rows=2,
+        cols=1,
+        shared_xaxes=True,
+        row_heights=[0.65, 0.35],
+        vertical_spacing=0.08,
+        specs=[[{"secondary_y": True}], [{}]],
+    )
     figure.add_trace(
         go.Scatter(
             x=frame.index,
@@ -270,6 +277,8 @@ def snowpack_figure(
             connectgaps=False,
             hovertemplate="%{y:.1f} mm<extra>Catchment SWE</extra>",
         ),
+        row=1,
+        col=1,
         secondary_y=False,
     )
     if discharge_label and "discharge_m3_s" in frame:
@@ -283,26 +292,73 @@ def snowpack_figure(
                 connectgaps=False,
                 hovertemplate="%{y:.1f} m³/s",
             ),
+            row=1,
+            col=1,
             secondary_y=True,
         )
+    # Explicit offsets and bases also support grouped stacks with Plotly 5.x.
+    # Snowfall occupies the left half-day; rain and melt share the right half-day.
+    day_ms = 24 * 60 * 60 * 1000
+    for column, label, color, offset, base in (
+        ("snowfall_mm", "Snowfall", "#93c5fd", -0.42, 0),
+        ("rain_mm", "Rain", "#0891b2", 0.02, 0),
+        ("melt_mm", "Snowmelt", PALETTE[1], 0.02, frame["rain_mm"]),
+    ):
+        figure.add_trace(
+            go.Bar(
+                x=frame.index,
+                y=frame[column],
+                name=label,
+                marker_color=color,
+                width=0.4 * day_ms,
+                offset=offset * day_ms,
+                base=base,
+                # With an explicit base, hover y is the stack endpoint,
+                # not the segment height. Use saved values for the tooltip.
+                customdata=frame[[column, "liquid_water_input_mm"]].to_numpy(),
+                hovertemplate=(
+                    label
+                    + ": %{customdata[0]:.1f} mm/day"
+                    + (
+                        "<br>Liquid water (rain + melt): %{customdata[1]:.1f} mm/day"
+                        if column != "snowfall_mm"
+                        else "<br>Water equivalent added as snow, not liquid water input"
+                    )
+                    + "<extra>"
+                    + label
+                    + "</extra>"
+                ),
+            ),
+            row=2,
+            col=1,
+        )
     figure.update_yaxes(
-        title_text="Snow water equivalent [mm]", rangemode="tozero", secondary_y=False
+        title_text="Snow water equivalent [mm]",
+        rangemode="tozero",
+        row=1,
+        col=1,
+        secondary_y=False,
     )
     figure.update_yaxes(
         title_text="Observed discharge [m³/s]" if discharge_label else None,
         visible=bool(discharge_label),
         rangemode="tozero",
         showgrid=False,
+        row=1,
+        col=1,
         secondary_y=True,
     )
+    figure.update_yaxes(title_text="Daily water flux [mm/day]", rangemode="tozero", row=2, col=1)
     figure.update_xaxes(
         range=[pd.Timestamp(year, 8, 1), pd.Timestamp(year + 1, 7, 31)],
         dtick="M1",
         tickformat="%b\n%Y",
+        hoverformat="%Y-%m-%d",
     )
     figure.update_layout(
         template="plotly_white",
-        height=520,
+        height=720,
+        barmode="overlay",
         hovermode="x unified",
         legend={"orientation": "h", "y": -0.18},
         margin={"l": 60, "r": 60, "t": 20, "b": 65},

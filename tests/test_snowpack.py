@@ -9,6 +9,7 @@ from kalix.analysis.forcing import ForcingGapError
 from kalix.analysis.snow import SnowParameters
 from kalix.analysis.snowpack import calculate_snowpack
 from kalix.app import create_app, snow_page
+from kalix.app.figures import snowpack_figure
 from kalix.context import open_context
 from kalix.services import recalculate_snowpack, snowpack_input_summary
 
@@ -326,9 +327,15 @@ def test_saved_chart_empty_latest_navigation_and_partial_winters(prepared_contex
         pd.Timestamp("2024-08-01"),
         pd.Timestamp("2025-07-31"),
     )
-    assert len(figure.data) == 1
+    assert len(figure.data) == 4
     assert len(figure.data[0].x) == 365
     assert pd.isna(figure.data[0].y[2])  # Only August 1–2 are calculated.
+    for trace in figure.data[1:]:
+        assert trace.type == "bar"
+        assert pd.isna(trace.y[2])  # Missing saved fluxes are not presented as zero.
+        assert trace.xaxis == "x2"
+    assert figure.layout.xaxis2.range == figure.layout.xaxis.range
+    assert figure.layout.xaxis.matches == "x2"
     figure, _, selected, previous_disabled, next_disabled = snow_page.update_snowpack_chart(
         context, selected, -1
     )
@@ -342,6 +349,58 @@ def test_saved_chart_empty_latest_navigation_and_partial_winters(prepared_contex
     assert context.store.snowpack_run() == run  # Browsing never recalculates.
 
 
+@pytest.mark.parametrize("with_discharge", [False, True])
+def test_daily_water_panel_groups_snowfall_and_stacks_rain_and_actual_melt(with_discharge):
+    frame = pd.DataFrame(
+        {
+            "swe_mm": [20.0, 17.0, 17.0, np.nan],
+            "snowfall_mm": [2.0, 0.0, 0.0, np.nan],
+            "rain_mm": [3.0, 4.0, 5.0, np.nan],
+            "melt_mm": [1.0, 3.0, 0.0, np.nan],
+            "liquid_water_input_mm": [4.0, 7.0, 5.0, np.nan],
+        },
+        index=pd.date_range("2024-08-01", periods=4),
+    )
+    if with_discharge:
+        frame["discharge_m3_s"] = [12.0, 14.0, 15.0, np.nan]
+    before = frame.copy(deep=True)
+    figure = snowpack_figure(frame, 2024, "Observed discharge" if with_discharge else None)
+    snowfall, rain, melt = figure.data[-3:]
+    assert [trace.name for trace in figure.data[-3:]] == ["Snowfall", "Rain", "Snowmelt"]
+    for trace, column in ((snowfall, "snowfall_mm"), (rain, "rain_mm"), (melt, "melt_mm")):
+        np.testing.assert_allclose(trace.y, frame[column], equal_nan=True)
+        assert trace.yaxis == "y3"
+        assert trace.xaxis == "x2"
+        assert "mm/day" in trace.hovertemplate
+        # Hover y includes the explicit base; read the saved component instead.
+        assert "%{y" not in trace.hovertemplate
+        assert "%{customdata[0]:.1f}" in trace.hovertemplate
+        np.testing.assert_allclose(trace.customdata[:, 0], frame[column], equal_nan=True)
+    assert snowfall.offset < 0 < rain.offset
+    assert rain.offset == melt.offset
+    assert snowfall.base == rain.base == 0
+    melt_base = np.asarray(melt.base, dtype=float)
+    np.testing.assert_allclose(melt_base, frame["rain_mm"], equal_nan=True)
+    np.testing.assert_allclose(
+        melt_base + np.array(melt.y), frame["liquid_water_input_mm"], equal_nan=True
+    )
+    for trace in (rain, melt):
+        np.testing.assert_allclose(
+            trace.customdata[:, 1], frame["liquid_water_input_mm"], equal_nan=True
+        )
+        assert "Liquid water (rain + melt)" in trace.hovertemplate
+        assert "%{customdata[1]:.1f}" in trace.hovertemplate
+    assert melt.customdata[0, 0] == 1.0  # Not the stack endpoint (4 mm).
+    assert melt.customdata[2, 0] == 0.0  # Rain-only day must not show any melt.
+    assert "not liquid water input" in snowfall.hovertemplate
+    assert len(figure.data) == (5 if with_discharge else 4)  # No duplicate total bar.
+    assert figure.layout.yaxis3.title.text == "Daily water flux [mm/day]"
+    assert figure.layout.xaxis2.hoverformat == "%Y-%m-%d"
+    assert figure.layout.yaxis2.visible == with_discharge
+    assert figure.layout.yaxis.domain[0] > figure.layout.yaxis3.domain[1]
+    pd.testing.assert_frame_equal(frame, before)
+
+
 def test_chart_uses_saved_window_and_observed_discharge(prepared_context, monkeypatch):
     context, _ = prepared_context
     recalculate_snowpack(context, SnowParameters())
@@ -353,7 +412,7 @@ def test_chart_uses_saved_window_and_observed_discharge(prepared_context, monkey
     monkeypatch.setattr(context.store, "read_frame", lambda *_args, **_kw: observed.copy())
     figure, _, year, _, _ = snow_page.update_snowpack_chart(context, 2023)
     assert year == 2023  # Not clipped to the newer preparation window.
-    swe, discharge = figure.data
+    swe, discharge = figure.data[:2]
     assert swe.name == "Catchment SWE"
     assert swe.yaxis == "y" and discharge.yaxis == "y2"
     assert discharge.y[0] == 20

@@ -141,7 +141,9 @@ def layout(context: AppContext) -> html.Div:
                     html.Small(
                         "Saved results only. Blank dates are outside the saved calculation. "
                         "The green line is observed river discharge, "
-                        "not modeled liquid water input.",
+                        "not modeled liquid water input. "
+                        "Daily bars show snowfall beside stacked rain and snowmelt; "
+                        "rain + melt is liquid water input, not routed river outflow.",
                         className="hint",
                     ),
                     html.H3("Inputs & calculation period"),

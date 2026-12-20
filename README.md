@@ -102,7 +102,13 @@ Changed inputs are flagged in the tab; updates do not automatically recalculate 
 The settings panel combines a melt-factor slider with a synchronized numeric input and
 grouped temperature thresholds. Editing settings does not change saved results.
 The chart reads saved catchment SWE and compares it with observed river discharge (right
-axis), where available. It opens on the latest saved winter; **Previous winter** and
+axis), where available. An aligned daily water flux panel shows snowfall beside stacked rain
+and actual snowmelt bars, in mm/day across the catchment. Rain + melt is liquid water input
+(also shown in hover details), not routed river outflow. Snowfall is water equivalent
+added to the snowpack, not liquid water input. Tooltips show each component separately
+from the liquid total. Both panels use saved results,
+so no recalculation is needed to display them.
+The chart opens on the latest saved winter; **Previous winter** and
 **Next winter** browse August 1–July 31 views without recalculating. Dates outside the saved
 calculation stay blank, including partial first/last winters. Recalculation preserves the
 selected winter when still available, otherwise selects the latest saved winter.
