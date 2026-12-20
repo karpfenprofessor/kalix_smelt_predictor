@@ -250,3 +250,32 @@ CREATE TABLE IF NOT EXISTS band_temperatures (
     high_source VARCHAR NOT NULL,
     PRIMARY KEY (provider, station_id, label_date, lower_m)
 );
+
+-- Version 11: latest accepted catchment snowpack calculation, replaced atomically.
+CREATE TABLE IF NOT EXISTS snowpack_runs (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    calculated_at TIMESTAMP NOT NULL,
+    metadata VARCHAR NOT NULL
+);
+CREATE TABLE IF NOT EXISTS snowpack_daily (
+    label_date DATE PRIMARY KEY,
+    winter_start_year INTEGER NOT NULL,
+    snowfall_mm DOUBLE NOT NULL,
+    rain_mm DOUBLE NOT NULL,
+    melt_mm DOUBLE NOT NULL,
+    swe_mm DOUBLE NOT NULL,
+    liquid_water_input_mm DOUBLE NOT NULL
+);
+CREATE TABLE IF NOT EXISTS snowpack_bands (
+    label_date DATE NOT NULL,
+    lower_m DOUBLE NOT NULL,
+    upper_m DOUBLE NOT NULL,
+    area_fraction DOUBLE NOT NULL,
+    winter_start_year INTEGER NOT NULL,
+    snowfall_mm DOUBLE NOT NULL,
+    rain_mm DOUBLE NOT NULL,
+    melt_mm DOUBLE NOT NULL,
+    swe_mm DOUBLE NOT NULL,
+    liquid_water_input_mm DOUBLE NOT NULL,
+    PRIMARY KEY (label_date, lower_m)
+);

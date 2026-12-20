@@ -32,7 +32,7 @@ from kalix.core.models import (
     validate_observations,
 )
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 
 class StoreLockedError(RuntimeError):
@@ -866,6 +866,53 @@ class TimeSeriesStore:
               AND (?::DATE IS NULL OR label_date <= ?::DATE)
             ORDER BY provider, station_id, label_date, lower_m
         """,
+            [start, start, end, end],
+        )
+
+    def band_temperature_metadata(self) -> list[dict]:
+        frame = self._query(
+            "SELECT metadata FROM band_temperature_runs ORDER BY provider, station_id"
+        )
+        return [json.loads(value) for value in frame["metadata"]]
+
+    def replace_snowpack(self, bands: pd.DataFrame, daily: pd.DataFrame, metadata: dict) -> None:
+        """Replace the latest accepted run and all its results in one transaction."""
+        with self._lock:
+            con = self._con
+            con.execute("BEGIN TRANSACTION")
+            try:
+                for table, frame in (("snowpack_bands", bands), ("snowpack_daily", daily)):
+                    con.execute(f"DELETE FROM {table}")
+                    con.register("_snowpack_frame", frame)
+                    try:
+                        con.execute(f"INSERT INTO {table} BY NAME SELECT * FROM _snowpack_frame")
+                    finally:
+                        con.unregister("_snowpack_frame")
+                con.execute("DELETE FROM snowpack_runs")
+                con.execute(
+                    "INSERT INTO snowpack_runs VALUES (1, ?, ?)", [_now(), json.dumps(metadata)]
+                )
+                con.execute("COMMIT")
+            except BaseException:
+                con.execute("ROLLBACK")
+                raise
+
+    def snowpack_run(self) -> dict | None:
+        frame = self._query("SELECT calculated_at, metadata FROM snowpack_runs WHERE id = 1")
+        if frame.empty:
+            return None
+        return {
+            "calculated_at": str(frame.at[0, "calculated_at"]),
+            **json.loads(frame.at[0, "metadata"]),
+        }
+
+    def read_snowpack(self, start=None, end=None, *, per_band: bool = False) -> pd.DataFrame:
+        table = "snowpack_bands" if per_band else "snowpack_daily"
+        return self._query(
+            f"""SELECT * FROM {table}
+                WHERE (?::DATE IS NULL OR label_date >= ?::DATE)
+                  AND (?::DATE IS NULL OR label_date <= ?::DATE)
+                ORDER BY label_date{", lower_m" if per_band else ""}""",
             [start, start, end, end],
         )
 

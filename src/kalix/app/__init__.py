@@ -105,7 +105,9 @@ def create_app(context: AppContext) -> Dash:
                             ),
                         ),
                         dcc.Tab(
-                            label="SWE model", value="snow", children=snow_page.layout(context)
+                            label="Catchment Snowpack",
+                            value="snow",
+                            children=snow_page.layout(context),
                         ),
                         dcc.Tab(
                             label="Data preparation",
@@ -118,6 +120,7 @@ def create_app(context: AppContext) -> Dash:
                     ],
                 ),
                 # Shared across tabs so forecast callbacks can always read sync updates.
+                dcc.Store(id="prep-refresh", data=0),
                 dcc.Store(id="data-refresh", data=0),
             ]
         )

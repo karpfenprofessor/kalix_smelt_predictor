@@ -26,8 +26,8 @@ While the app is running, use **Data & Sync** for updates: DuckDB allows one wri
   August–July winter presets; Forecast has its own **Reload forecasts** button.
 - **Data preparation:** Choose a date window, inspect temperature gaps and how they were filled,
   and review model error from leave-one-year-out validation.
-- **SWE model:** Set zone weights, melt factors, and a warm-up period. Compare the central
-  estimate, scenario range, and observed discharge, or download results as CSV and JSON.
+- **Catchment Snowpack:** Configure a degree-day snow model for the prepared elevation bands.
+  Explicitly recalculate and replace daily snow storage and liquid water input in DuckDB.
 - **Data & Sync:** Update data, inspect station details and observation coverage, and view the
   catchment map and elevation distribution.
 
@@ -59,7 +59,7 @@ Other commands (prefix with `.\.tools\uv.exe run`):
 Stored observations keep their original values, quality codes, and gaps. Preparation fills
 temperature gaps first from the other station's observed readings using a seasonal offset
 model, then interpolates remaining gaps of up to three days. Precipitation and discharge are
-never filled. The stored preparation window limits the historical chart viewer and SWE model.
+never filled. The stored preparation window limits the historical chart viewer and snowpack model.
 
 The **Models** charts estimate daily mean temperatures for 50 m elevation bands. Estimates
 interpolate between the two stations and use a fitted seasonal gradient beyond their elevations,
@@ -72,18 +72,44 @@ than daily highs and lows.
 SMHI [SNOW1g v1](https://opendata.smhi.se/metfcst/snow1gv1) provides roughly ten days of
 forecasts from nearby grid points. The charts show future times in UTC and precipitation totals
 in mm per forecast interval. Only the latest successful forecast per station is kept.
-Forecasts are displayed separately and are not inputs to preparation or the SWE model.
+Forecasts are displayed separately and are not inputs to preparation or the snowpack model.
 
-### SWE model
+### Catchment Snowpack
 
-The uncalibrated degree-day model tracks snow in weighted zones using each zone's temperature
-and shared precipitation from Nikkaluokta. It uses prepared temperatures by default, with a
-raw-data option. Missing inputs are reported as gaps. The warm-up check compares simulations
-starting with 0 and 1,000 mm of SWE to see whether they converge before the display period.
+The provisional degree-day model runs independently for each prepared elevation band.
+All bands receive unchanged precipitation from Nikkaluokta A; their temperatures determine
+the snow/rain split and actual melt. Catchment results use the measured band area fractions.
+Configure one shared melt factor and the snow, rain, and melt temperature thresholds.
+Between the snow/rain thresholds, the snow fraction changes linearly. Melt is limited to
+available snow, including today's snowfall.
 
-Zone weights are assumptions, and the scenario range shows sensitivity to those weights and
-melt factors. It is not a confidence interval. The current model does not use the elevation-band
-temperatures or simulate runoff.
+**Recalculate Snowpack** uses the exact start and end dates selected in **Data preparation**,
+without trimming to summer or to precipitation availability. Winter labels run August 1–July 31;
+partial winters are included. Initial SWE is zero on the preparation start date, so the initial
+period is sensitive to unknown existing snow. Storage carries across August 1 without resetting.
+Every elevation band must have a valid temperature on every day in that window. Temperature
+gaps block the run and identify affected dates. Missing precipitation is assumed **0 mm only
+in the model forcing**, including days outside the station's observed span. Stored observations
+remain unchanged. The tab shows the substitution count, which is also saved in run metadata.
+
+A successful run atomically overwrites `snowpack_bands`, `snowpack_daily`, and `snowpack_runs`.
+Failed runs leave the previous calculation intact. Daily results store end-of-day SWE and
+daily snowfall, rain, actual melt, and **liquid water input = rain + melt**, in mm water
+equivalent. Liquid water input is not river discharge. Run metadata includes saved settings,
+catchment and precipitation identity, band preparation provenance, and an input fingerprint.
+Changed inputs are flagged in the tab; updates do not automatically recalculate snowpack.
+
+The settings panel combines a melt-factor slider with a synchronized numeric input and
+grouped temperature thresholds. Editing settings does not change saved results.
+The chart reads saved catchment SWE and compares it with observed river discharge (right
+axis), where available. It opens on the latest saved winter; **Previous winter** and
+**Next winter** browse August 1–July 31 views without recalculating. Dates outside the saved
+calculation stay blank, including partial first/last winters. Recalculation preserves the
+selected winter when still available, otherwise selects the latest saved winter.
+There is no scenario envelope for this single-run model.
+
+Parameters are not independently calibrated. The model omits liquid-water retention,
+refreezing, sublimation, glaciers, and runoff routing.
 
 ## Development
 

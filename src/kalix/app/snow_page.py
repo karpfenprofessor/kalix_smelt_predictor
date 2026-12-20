@@ -1,14 +1,22 @@
-"""Interactive snow-model page: parameters, scenario band, discharge comparison, downloads."""
+"""Configure and explicitly rebuild the persisted catchment snowpack."""
 
 from __future__ import annotations
 
-import json
+from math import isfinite
 
-from dash import ALL, Dash, Input, Output, State, ctx, dcc, html, no_update
+from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
-from kalix.app.figures import empty_figure, snow_figure
+from kalix.analysis.snow import SnowParameters
+from kalix.app.figures import empty_figure, snow_figure, snowpack_figure
 from kalix.context import AppContext
-from kalix.services import SnowRequest, default_snow_period, run_snow_model
+from kalix.services import (
+    SnowRequest,
+    recalculate_snowpack,
+    run_snow_model,
+    snowpack_input_summary,
+    snowpack_winter_frame,
+    snowpack_winters,
+)
 
 
 def parse_numbers(text: str | None) -> tuple[float, ...]:
@@ -42,34 +50,9 @@ def layout(context: AppContext) -> html.Div:
     snow = context.catalog.snow
     if snow is None:
         return html.Div("No [snow] section in config/catalog.toml.", className="page")
-    warmup, display_start, display_end = default_snow_period(context)
-    zones = list(snow.zones)
-    default_sets = (
-        "0.75/0.25; 0.5/0.5; 0.25/0.75"
-        if len(zones) == 2
-        else "/".join(f"{1 / len(zones):.4g}" for _ in zones)
-    )
-    zone_inputs = [
-        html.Div(
-            className="row",
-            children=[
-                html.Span(
-                    context.catalog.by_alias(zone.temperature).display_label, className="grow"
-                ),
-                dcc.Input(
-                    id={"type": "snow-weight", "zone": zone.name},
-                    type="number",
-                    min=0,
-                    max=1,
-                    step=0.05,
-                    value=zone.weight,
-                    debounce=True,
-                    className="num",
-                ),
-            ],
-        )
-        for zone in zones
-    ]
+    saved = context.store.snowpack_run()
+    parameters = SnowParameters(**saved["parameters"]) if saved else SnowParameters()
+    figure, winter_label, winter, previous_disabled, next_disabled = update_snowpack_chart(context)
     precipitation = context.catalog.by_alias(snow.precipitation).display_label
     return html.Div(
         className="page",
@@ -77,71 +60,126 @@ def layout(context: AppContext) -> html.Div:
             html.Div(
                 className="controls",
                 children=[
-                    html.Label("Display period"),
-                    dcc.DatePickerRange(
-                        id="snow-display",
-                        start_date=display_start,
-                        end_date=display_end,
-                        display_format="YYYY-MM-DD",
-                    ),
-                    html.Label("Warm-up from"),
-                    dcc.DatePickerSingle(
-                        id="snow-warmup", date=warmup, display_format="YYYY-MM-DD"
-                    ),
-                    html.Label("Zones (temperature series, weight)"),
-                    *zone_inputs,
-                    html.Small(f"Precipitation for all zones: {precipitation}", className="hint"),
-                    html.Label("Temperatures"),
-                    dcc.RadioItems(
-                        id="snow-source",
-                        options=[
-                            {"label": "Prepared (default)", "value": "prepared"},
-                            {"label": "Raw data", "value": "raw"},
-                        ],
-                        value="prepared",
-                        inline=True,
-                    ),
-                    html.Label("Central degree-day factor [mm/(°C·d)]"),
+                    html.H3("Model settings"),
+                    html.P("One degree-day model per elevation band.", className="hint"),
+                    html.Label("Melt factor [mm/(°C·day)]", htmlFor="snow-factor"),
                     dcc.Slider(
-                        id="snow-factor",
-                        min=0.5,
-                        max=8,
-                        step=0.5,
-                        value=3,
-                        marks={value: str(value) for value in (1, 2, 3, 4, 5, 6, 7, 8)},
+                        id="snow-factor-slider",
+                        min=0,
+                        max=max(8, parameters.degree_day_factor),
+                        step=0.1,
+                        value=parameters.degree_day_factor,
+                        marks={value: str(value) for value in (0, 2, 4, 6, 8)},
                     ),
-                    html.Label("Thresholds [°C]: snow ≤ / rain ≥ / melt >"),
+                    _number("snow-factor", parameters.degree_day_factor),
+                    html.Small(
+                        "Water melted per degree above the melt threshold each day.",
+                        className="hint",
+                    ),
+                    html.Label("Temperature thresholds [°C]"),
                     html.Div(
                         className="row",
                         children=[
-                            _number("snow-t-snow", -1.0),
-                            _number("snow-t-rain", 1.0),
-                            _number("snow-t-melt", 0.0),
+                            html.Div(
+                                [
+                                    html.Label("All snow ≤", htmlFor="snow-t-snow"),
+                                    html.Br(),
+                                    _number("snow-t-snow", parameters.snow_temperature_c),
+                                ]
+                            ),
+                            html.Div(
+                                [
+                                    html.Label("All rain ≥", htmlFor="snow-t-rain"),
+                                    html.Br(),
+                                    _number("snow-t-rain", parameters.rain_temperature_c),
+                                ]
+                            ),
+                            html.Div(
+                                [
+                                    html.Label("Melt above", htmlFor="snow-t-melt"),
+                                    html.Br(),
+                                    _number("snow-t-melt", parameters.melt_temperature_c),
+                                ]
+                            ),
                         ],
                     ),
-                    html.Label("Scenarios: degree-day factors"),
-                    dcc.Input(id="snow-scenario-factors", value="2, 3, 5", debounce=True),
-                    html.Label("Scenarios: weight sets (zone order)"),
-                    dcc.Input(id="snow-scenario-weights", value=default_sets, debounce=True),
-                    html.Div(
-                        className="row",
-                        children=[
-                            html.Button("Download CSV", id="snow-download-csv"),
-                            html.Button("Metadata (JSON)", id="snow-download-json"),
-                        ],
+                    html.Small(
+                        "Between these temperatures, precipitation is a snow/rain mix.",
+                        className="hint",
                     ),
-                    dcc.Download(id="snow-download"),
-                    dcc.Store(id="snow-result"),
+                    html.Hr(),
+                    html.Button("Recalculate Snowpack", id="snow-recalculate", className="primary"),
+                    html.Small(
+                        "A successful calculation overwrites all saved snowpack results. "
+                        "Editing settings alone does not change saved data.",
+                        className="hint",
+                    ),
                 ],
             ),
             html.Div(
                 className="output",
                 children=[
-                    dcc.Loading(dcc.Graph(id="snow-graph", figure=empty_figure("Loading…"))),
-                    html.Div(id="snow-messages"),
+                    html.H2("Catchment Snowpack"),
+                    html.P("Configure, calculate, and save daily snow water equivalent (SWE)."),
+                    dcc.Store(id="snow-winter", data=winter),
+                    html.Div(
+                        className="row",
+                        children=[
+                            html.Button(
+                                "‹ Previous winter", id="snow-previous", disabled=previous_disabled
+                            ),
+                            html.Strong(
+                                winter_label,
+                                id="snow-winter-label",
+                                className="grow",
+                                style={"textAlign": "center"},
+                            ),
+                            html.Button("Next winter ›", id="snow-next", disabled=next_disabled),
+                        ],
+                    ),
+                    dcc.Loading(dcc.Graph(id="snow-graph", figure=figure)),
+                    html.Small(
+                        "Saved results only. Blank dates are outside the saved calculation. "
+                        "The green line is observed river discharge, "
+                        "not modeled liquid water input.",
+                        className="hint",
+                    ),
+                    html.H3("Inputs & calculation period"),
+                    html.Div(id="snow-coverage", children=coverage_status(context)),
+                    html.P(f"Precipitation for every band: {precipitation}", className="notice"),
                     html.P(
-                        "Uncalibrated snow-store proxy: weights are assumptions, not "
-                        "measured area fractions. The range is not a confidence interval.",
+                        "Band temperatures: prepared data. Band weights: catchment area fractions.",
+                        className="notice",
+                    ),
+                    html.P(
+                        "Calculation uses the exact Data preparation window. "
+                        "Winter labels run August 1 – July 31; partial winters are included.",
+                        className="notice",
+                    ),
+                    html.H3("Saved calculation"),
+                    dcc.Loading(html.Div(id="snow-run-status", children=saved_status(context))),
+                    html.Div(id="snow-messages", role="status"),
+                    html.H3("What is saved"),
+                    html.P(
+                        "Daily SWE, snowfall, rain, actual snowmelt, and liquid water input "
+                        "(rain + melt), per band and area-weighted for the catchment, in mm."
+                    ),
+                    html.P(
+                        "Liquid water input is not river discharge: soil storage, groundwater, "
+                        "and travel time are not modeled.",
+                        className="notice",
+                    ),
+                    html.P(
+                        "Initial SWE is zero on the preparation start date; existing snow "
+                        "at that date is unknown. Snow carries across winter boundaries. "
+                        "Missing precipitation is assumed 0 mm for this model only. "
+                        "Missing band temperatures block saving. "
+                        "Failed calculations preserve previous results.",
+                        className="notice",
+                    ),
+                    html.P(
+                        "Provisional model — not independently calibrated. No liquid-water "
+                        "retention, refreezing, sublimation, glaciers, or routing.",
                         className="hint",
                     ),
                 ],
@@ -217,40 +255,153 @@ def _messages(lines: list[str], error: bool = False) -> html.Ul:
     return html.Ul([html.Li(line) for line in lines], className="error" if error else "notice")
 
 
+def coverage_status(context: AppContext):
+    try:
+        info = snowpack_input_summary(context)
+    except ValueError as error:
+        return html.P(str(error), className="notice")
+    messages = [
+        f"{info['start']} – {info['end']} · {info['bands']} elevation bands.",
+        f"Missing band temperatures: {info['missing_temperatures']}.",
+        f"Precipitation days assumed 0 mm: {info['missing_precipitation']}. "
+        "Original observations remain unchanged.",
+    ]
+    if info["stale"]:
+        messages.append(
+            "Inputs have changed since the saved calculation. Recalculate to update it."
+        )
+    blocked = bool(info["missing_temperatures"])
+    if blocked:
+        messages.append(
+            "Calculation is blocked by these gaps. Review the inputs or change the "
+            "Data preparation window; saved results remain unchanged."
+        )
+    return _messages(messages, error=blocked)
+
+
+def saved_status(context: AppContext):
+    run = context.store.snowpack_run()
+    if run is None:
+        return html.P("No snowpack calculation saved yet.", className="notice")
+    p = run["parameters"]
+    return _messages(
+        [
+            f"Saved {run['calculated_at']} UTC · {run['start']} – {run['end']} · "
+            f"{run['days']} days × {run['bands']} bands.",
+            f"Saved settings: melt factor {p['degree_day_factor']:g}; "
+            f"snow ≤ {p['snow_temperature_c']:g} °C, rain ≥ {p['rain_temperature_c']:g} °C, "
+            f"melt > {p['melt_temperature_c']:g} °C.",
+            run["initialization_warning"],
+            f"Precipitation days assumed 0 mm: "
+            f"{run.get('precipitation_zero_substitution_days', 0)}.",
+        ]
+    )
+
+
+def recalculate(context: AppContext, factor, t_snow, t_rain, t_melt):
+    """Explicit UI action; invalid inputs and failed runs never erase saved results."""
+    try:
+        parameters = SnowParameters(
+            degree_day_factor=float(factor),
+            snow_temperature_c=float(t_snow),
+            rain_temperature_c=float(t_rain),
+            melt_temperature_c=float(t_melt),
+        )
+        recalculate_snowpack(context, parameters)
+    except Exception as error:
+        return (
+            _messages(
+                [f"Calculation failed: {error}", "Previous saved results have not been changed."],
+                error=True,
+            ),
+            saved_status(context),
+            coverage_status(context),
+        )
+    return (
+        _messages(["Calculation complete. Saved results have been replaced."]),
+        saved_status(context),
+        coverage_status(context),
+    )
+
+
+def update_snowpack_chart(context: AppContext, selected=None, direction=0):
+    """Read-only navigation; preserve the selected winter when saved data is refreshed."""
+    years = snowpack_winters(context)
+    if not years:
+        return (
+            empty_figure("No saved results. Click Recalculate Snowpack to calculate and save."),
+            "No saved winter",
+            None,
+            True,
+            True,
+        )
+    year = selected if selected in years else years[-1]
+    position = min(max(years.index(year) + direction, 0), len(years) - 1)
+    year = years[position]
+    frame, discharge_label = snowpack_winter_frame(context, year)
+    return (
+        snowpack_figure(frame, year, discharge_label),
+        f"Winter {year}/{str(year + 1)[-2:]} · 01 Aug – 31 Jul",
+        year,
+        position == 0,
+        position == len(years) - 1,
+    )
+
+
 def register(app: Dash, context: AppContext) -> None:
     if context.catalog.snow is None:
         return
 
     @app.callback(
-        Output("snow-graph", "figure"),
         Output("snow-messages", "children"),
-        Output("snow-result", "data"),
-        Input("snow-display", "start_date"),
-        Input("snow-display", "end_date"),
-        Input("snow-warmup", "date"),
-        Input({"type": "snow-weight", "zone": ALL}, "value"),
-        Input("snow-factor", "value"),
-        Input("snow-t-snow", "value"),
-        Input("snow-t-rain", "value"),
-        Input("snow-t-melt", "value"),
-        Input("snow-scenario-factors", "value"),
-        Input("snow-scenario-weights", "value"),
-        Input("snow-source", "value"),
+        Output("snow-run-status", "children"),
+        Output("snow-coverage", "children"),
+        Input("snow-recalculate", "n_clicks"),
+        State("snow-factor", "value"),
+        State("snow-t-snow", "value"),
+        State("snow-t-rain", "value"),
+        State("snow-t-melt", "value"),
+        prevent_initial_call=True,
+        running=[(Output("snow-recalculate", "disabled"), True, False)],
     )
-    def _update(*args):
-        return update_snow(context, *args)
+    def _recalculate(_clicks, *args):
+        return recalculate(context, *args)
 
     @app.callback(
-        Output("snow-download", "data"),
-        Input("snow-download-csv", "n_clicks"),
-        Input("snow-download-json", "n_clicks"),
-        State("snow-result", "data"),
+        Output("snow-coverage", "children", allow_duplicate=True),
+        Input("data-refresh", "data"),
+        Input("prep-refresh", "data"),
         prevent_initial_call=True,
     )
-    def _download(csv_clicks, json_clicks, stored):
-        if not stored:
-            return no_update
-        if ctx.triggered_id == "snow-download-csv":
-            return dcc.send_string(stored["csv"], "snow_model.csv")
-        text = json.dumps(stored["metadata"], indent=2, ensure_ascii=False, default=str)
-        return dcc.send_string(text, "snow_model.json")
+    def _coverage(*_):
+        return coverage_status(context)
+
+    @app.callback(
+        Output("snow-factor-slider", "value"),
+        Output("snow-factor", "value"),
+        Output("snow-factor-slider", "max"),
+        Input("snow-factor-slider", "value"),
+        Input("snow-factor", "value"),
+        prevent_initial_call=True,
+    )
+    def _factor(slider, number):
+        value = slider if ctx.triggered_id == "snow-factor-slider" else number
+        if value is None or not isfinite(value) or value < 0:
+            return no_update, no_update, no_update
+        return value, value, max(8, value)
+
+    @app.callback(
+        Output("snow-graph", "figure"),
+        Output("snow-winter-label", "children"),
+        Output("snow-winter", "data"),
+        Output("snow-previous", "disabled"),
+        Output("snow-next", "disabled"),
+        Input("snow-previous", "n_clicks"),
+        Input("snow-next", "n_clicks"),
+        Input("snow-run-status", "children"),
+        Input("data-refresh", "data"),
+        State("snow-winter", "data"),
+    )
+    def _chart(_previous, _next, _saved, _data, selected):
+        direction = {"snow-previous": -1, "snow-next": 1}.get(ctx.triggered_id, 0)
+        return update_snowpack_chart(context, selected, direction)

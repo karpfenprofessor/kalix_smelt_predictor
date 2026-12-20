@@ -5,7 +5,8 @@ They combine store reads with pure analysis functions so UI callbacks stay thin.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
+from hashlib import sha256
 
 import pandas as pd
 
@@ -26,6 +27,7 @@ from kalix.analysis.preparation import (
 from kalix.analysis.resample import resample
 from kalix.analysis.snow import SnowParameters, SnowZone
 from kalix.analysis.snow_scenarios import ScenarioConfig, ScenarioResult, run_scenarios
+from kalix.analysis.snowpack import calculate_snowpack
 from kalix.context import AppContext
 from kalix.core.models import SeriesSpec
 from kalix.sync.service import ForecastReport, SeriesReport
@@ -476,6 +478,124 @@ def gap_at_day(
         return None
     window = gap_window(gap, bounds=(frame.index.min(), frame.index.max()))
     return frame, window, aliases, gap, outcome
+
+
+def snowpack_inputs(context: AppContext) -> tuple[pd.DataFrame, pd.Series]:
+    """Prepared elevation bands and unchanged precipitation inside the preparation window."""
+    snow = context.catalog.snow
+    window = context.store.read_window()
+    if snow is None or window is None:
+        raise ValueError("Prepare data and catchment elevation bands before calculating snowpack.")
+    if not snow.discharge:
+        raise ValueError("Configure a discharge station to identify the catchment.")
+    catchment = context.catalog.by_alias(snow.discharge)
+    bands = band_temperature_frame(context)
+    bands = bands.loc[
+        bands["provider"].eq(catchment.provider) & bands["station_id"].eq(catchment.station_id)
+    ].copy()
+    spec = context.catalog.by_alias(snow.precipitation)
+    frame = context.store.read_frame([spec], *window)
+    if bands.empty:
+        raise ValueError("Prepared band temperatures are required.")
+    return bands, frame[spec.alias].reindex(pd.date_range(*window))
+
+
+def _snowpack_input_hash(bands: pd.DataFrame, precipitation: pd.Series) -> str:
+    data = bands.sort_values(["label_date", "lower_m"]).to_csv(index=False)
+    data += precipitation.sort_index().to_csv()
+    return sha256(data.encode("utf-8")).hexdigest()
+
+
+def snowpack_input_summary(context: AppContext) -> dict:
+    """Current coverage and whether a saved result uses different input data."""
+    bands, precipitation = snowpack_inputs(context)
+    start, end = context.store.read_window()
+    calendar = pd.date_range(start, end)
+    temperatures = bands.pivot(
+        index="label_date", columns="lower_m", values="temperature_c"
+    ).reindex(calendar)
+    saved = context.store.snowpack_run()
+    return {
+        "start": f"{start:%Y-%m-%d}",
+        "end": f"{end:%Y-%m-%d}",
+        "bands": int(bands["lower_m"].nunique()),
+        "missing_temperatures": int(temperatures.isna().sum().sum()),
+        "missing_precipitation": int(precipitation.reindex(calendar).isna().sum()),
+        "stale": saved is not None
+        and (
+            saved.get("version") != 2
+            or saved.get("input_hash") != _snowpack_input_hash(bands, precipitation)
+        ),
+    }
+
+
+def snowpack_winters(context: AppContext) -> list[int]:
+    """Available August–July winter start years in the saved continuous calculation."""
+    run = context.store.snowpack_run()
+    if run is None:
+        return []
+    start, end = pd.Timestamp(run["start"]), pd.Timestamp(run["end"])
+    first = start.year - (start.month < 8)
+    last = end.year - (end.month < 8)
+    return list(range(first, last + 1))
+
+
+def snowpack_winter_frame(context: AppContext, year: int) -> tuple[pd.DataFrame, str | None]:
+    """Saved SWE plus observed discharge, independent of the current preparation window."""
+    start, end = pd.Timestamp(year, 8, 1), pd.Timestamp(year + 1, 7, 31)
+    frame = context.store.read_snowpack(start, end).set_index("label_date")
+    frame = frame.reindex(pd.date_range(start, end, name="date"))
+    run = context.store.snowpack_run()
+    snow = context.catalog.snow
+    discharge_label = None
+    if run and snow and snow.discharge:
+        spec = context.catalog.by_alias(snow.discharge)
+        if run["catchment"] == f"{spec.provider}:{spec.station_id}":
+            observed = context.store.read_frame([spec], start, end)
+            if spec.alias in observed:
+                frame["discharge_m3_s"] = observed[spec.alias].reindex(frame.index)
+                discharge_label = spec.display_label
+    return frame, discharge_label
+
+
+def recalculate_snowpack(context: AppContext, parameters: SnowParameters) -> dict:
+    """Validate all forcing, calculate, then atomically replace the accepted dataset."""
+    bands, precipitation = snowpack_inputs(context)
+    start, end = context.store.read_window()
+    result = calculate_snowpack(bands, precipitation, parameters, start=start, end=end)
+    snow = context.catalog.snow
+    catchment = context.catalog.by_alias(snow.discharge)
+    metadata = {
+        "model": "elevation-band-degree-day",
+        "version": 2,
+        "calibration_status": "provisional / not independently calibrated",
+        "parameters": asdict(parameters),
+        "catchment": f"{catchment.provider}:{catchment.station_id}",
+        "precipitation_series": context.catalog.by_alias(snow.precipitation).series_id,
+        "band_temperature_provenance": context.store.band_temperature_metadata(),
+        "input_hash": _snowpack_input_hash(bands, precipitation),
+        "start": str(result.daily["label_date"].min().date()),
+        "end": str(result.daily["label_date"].max().date()),
+        "days": len(result.daily),
+        "bands": int(result.bands["lower_m"].nunique()),
+        "winter_year": "August 1 to July 31; winter_start_year is the August calendar year",
+        "initial_swe_mm": 0.0,
+        "precipitation_zero_substitution_days": int(precipitation.isna().sum()),
+        "precipitation_missing_policy": (
+            "Assume 0 mm for model forcing only; observations unchanged."
+        ),
+        "initialization_warning": (
+            f"Initial SWE is zero on {start:%Y-%m-%d}; existing snow at the start is unknown."
+        ),
+        "storage": "End-of-day SWE in mm water equivalent; storage carries across August 1.",
+        "fluxes": "Daily mm; liquid water input = rain + actual melt, not river discharge.",
+        "assumptions": (
+            "Uniform precipitation, missing days assumed zero; "
+            "no retention, refreezing, sublimation or routing."
+        ),
+    }
+    context.store.replace_snowpack(result.bands, result.daily, metadata)
+    return context.store.snowpack_run()
 
 
 @dataclass

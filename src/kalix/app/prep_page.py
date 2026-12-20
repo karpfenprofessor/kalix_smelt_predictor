@@ -383,6 +383,7 @@ def register(app: Dash, context: AppContext) -> None:
         Output("prep-heatmap", "figure"),
         Output("prep-gaps", "children"),
         Output("prep-fits", "children"),
+        Output("prep-refresh", "data"),
         Input("prep-run", "n_clicks"),
         Input("prep-series", "value"),
         State("prep-range", "start_date"),
@@ -390,7 +391,8 @@ def register(app: Dash, context: AppContext) -> None:
     )
     def _update(_clicks, alias, start, end):
         message = run_preparation(context, start, end) if ctx.triggered_id == "prep-run" else ""
-        return (message, *update_prep(context, alias))
+        refreshed = pd.Timestamp.now().isoformat() if ctx.triggered_id == "prep-run" else no_update
+        return (message, *update_prep(context, alias), refreshed)
 
     @app.callback(
         Output("prep-modal", "className"),

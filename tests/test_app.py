@@ -122,7 +122,7 @@ def test_app_layout_has_expected_tabs_and_viewer_controls(context):
     tabs = app.layout().children[1].children
     assert [tab.label for tab in tabs] == [
         "Chart Viewer",
-        "SWE model",
+        "Catchment Snowpack",
         "Data preparation",
         "Data & Sync",
     ]

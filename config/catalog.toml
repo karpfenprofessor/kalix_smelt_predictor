@@ -57,8 +57,9 @@ min_overlap_days = 60
 nikkaluokta_temperature_c = "tarfala_temperature_c"
 tarfala_temperature_c = "nikkaluokta_temperature_c"
 
-# Default assignment for the snow model page. Weights are illustrative
-# assumptions, not measured catchment elevation fractions.
+# Temperature stations used to prepare catchment band temperatures.
+# Catchment Snowpack uses measured band area fractions, not these legacy
+# scenario weights. Precipitation is shared across all elevation bands.
 [snow]
 precipitation = "nikkaluokta_precipitation_mm"
 discharge = "kaalasjarvi_discharge_m3_s"

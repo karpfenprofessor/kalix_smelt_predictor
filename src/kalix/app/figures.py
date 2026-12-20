@@ -255,6 +255,61 @@ def snow_figure(
     return figure
 
 
+def snowpack_figure(
+    frame: pd.DataFrame, year: int, discharge_label: str | None = None
+) -> go.Figure:
+    """One full August–July view of saved catchment SWE and observed river discharge."""
+    figure = make_subplots(specs=[[{"secondary_y": True}]])
+    figure.add_trace(
+        go.Scatter(
+            x=frame.index,
+            y=frame["swe_mm"],
+            name="Catchment SWE",
+            mode="lines",
+            line={"color": PALETTE[0], "width": 2.5},
+            connectgaps=False,
+            hovertemplate="%{y:.1f} mm<extra>Catchment SWE</extra>",
+        ),
+        secondary_y=False,
+    )
+    if discharge_label and "discharge_m3_s" in frame:
+        figure.add_trace(
+            go.Scatter(
+                x=frame.index,
+                y=frame["discharge_m3_s"],
+                name=discharge_label,
+                mode="lines",
+                line={"color": DISCHARGE_COLOR, "width": 1.5},
+                connectgaps=False,
+                hovertemplate="%{y:.1f} m³/s",
+            ),
+            secondary_y=True,
+        )
+    figure.update_yaxes(
+        title_text="Snow water equivalent [mm]", rangemode="tozero", secondary_y=False
+    )
+    figure.update_yaxes(
+        title_text="Observed discharge [m³/s]" if discharge_label else None,
+        visible=bool(discharge_label),
+        rangemode="tozero",
+        showgrid=False,
+        secondary_y=True,
+    )
+    figure.update_xaxes(
+        range=[pd.Timestamp(year, 8, 1), pd.Timestamp(year + 1, 7, 31)],
+        dtick="M1",
+        tickformat="%b\n%Y",
+    )
+    figure.update_layout(
+        template="plotly_white",
+        height=520,
+        hovermode="x unified",
+        legend={"orientation": "h", "y": -0.18},
+        margin={"l": 60, "r": 60, "t": 20, "b": 65},
+    )
+    return figure
+
+
 def coverage_figure(yearly: pd.DataFrame, labels: dict[str, str]) -> go.Figure:
     """Heatmap of yearly completeness (share of days with values) per series."""
     if yearly.empty:
