@@ -1,4 +1,4 @@
--- Schema version 9. Applied by kalix.storage.store.TimeSeriesStore.
+-- Schema version 11. Applied by kalix.storage.store.TimeSeriesStore.
 -- Statements are idempotent; version 2 adds the station detail columns, version 3 the preparation tables, version 4 the preparation window, version 6 the station catchments, version 7 their elevation distribution.
 
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="2700" height="2320" viewBox="0 0 2700 2320" role="img" aria-labelledby="title description">
   <title id="title">Kalix database model</title>
-  <desc id="description">All 19 tables in src/kalix/storage/schema.sql, schema version 9. Table cards list every column, including ALTER TABLE additions. PK marks enforced primary keys; question marks mark nullable columns. Dashed arrows and the relationship register describe application-level associations, not SQL foreign keys. The live database was locked and was not inspected.</desc>
+  <desc id="description">All 22 tables in src/kalix/storage/schema.sql, schema version 11. Table cards list every column, including ALTER TABLE additions. PK marks enforced primary keys; question marks mark nullable columns. Dashed arrows and the relationship register describe application-level associations, not SQL foreign keys.</desc>
   <defs>
     <style>
       .background { fill: #f3f6fa; }
@@ -18,6 +18,7 @@
       .prep { fill: #7c3aed; }
       .geo { fill: #b45309; }
       .forecast { fill: #be185d; }
+      .snowpack { fill: #0369a1; }
     </style>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/>
@@ -25,7 +26,7 @@
   </defs>
   <rect class="background" width="2700" height="2320"/>
   <text class="heading" x="50" y="65">Kalix · Database model</text>
-  <text class="subtitle" x="50" y="100">DuckDB · schema version 9 · 19 tables · source: src/kalix/storage/schema.sql</text>
+  <text class="subtitle" x="50" y="100">DuckDB · schema version 11 · 22 tables · source: src/kalix/storage/schema.sql</text>
   <text class="subtitle" x="50" y="133">PK = enforced primary key (all marked fields form a composite key) · ? = nullable · unmarked columns = NOT NULL</text>
   <text class="subtitle" x="50" y="162">Dashed arrows: parent → dependent, logical associations only. No SQL foreign keys are declared. Full relationship register below.</text>
 
@@ -335,6 +336,48 @@
     <tspan x="2186" dy="24">not a globally unique composite-key reference.</tspan>
   </text>
 
+  <!-- Catchment snowpack -->
+  <text class="section" x="2170" y="945">CATCHMENT SNOWPACK</text>
+  <g transform="translate(2170 970)">
+    <rect class="card" width="480" height="180" rx="8"/>
+    <rect class="snowpack" width="480" height="42" rx="8"/>
+    <text class="name" x="16" y="28">snowpack_runs</text>
+    <text class="fields" x="16" y="70">
+      <tspan x="16">PK id: INTEGER</tspan>
+      <tspan x="16" dy="22">calculated_at: TIMESTAMP</tspan>
+      <tspan x="16" dy="22">metadata: VARCHAR</tspan>
+    </text>
+    <text class="note" x="16" y="150">CHECK (id = 1); metadata is serialized JSON.</text>
+  </g>
+  <g transform="translate(2170 1190)">
+    <rect class="card" width="480" height="265" rx="8"/>
+    <rect class="snowpack" width="480" height="42" rx="8"/>
+    <text class="name" x="16" y="28">snowpack_daily</text>
+    <text class="fields" x="16" y="70">
+      <tspan x="16">PK label_date: DATE</tspan>
+      <tspan x="16" dy="22">winter_start_year: INTEGER</tspan>
+      <tspan x="16" dy="22">snowfall_mm, rain_mm: DOUBLE</tspan>
+      <tspan x="16" dy="22">melt_mm, swe_mm: DOUBLE</tspan>
+      <tspan x="16" dy="22">liquid_water_input_mm: DOUBLE</tspan>
+    </text>
+    <text class="note" x="16" y="235">Catchment-wide daily values, weighted by band area.</text>
+  </g>
+  <g transform="translate(2170 1495)">
+    <rect class="card" width="480" height="275" rx="8"/>
+    <rect class="snowpack" width="480" height="42" rx="8"/>
+    <text class="name" x="16" y="28">snowpack_bands</text>
+    <text class="fields" x="16" y="70">
+      <tspan x="16">PK label_date: DATE</tspan>
+      <tspan x="16" dy="22">PK lower_m: DOUBLE</tspan>
+      <tspan x="16" dy="22">upper_m, area_fraction: DOUBLE</tspan>
+      <tspan x="16" dy="22">winter_start_year: INTEGER</tspan>
+      <tspan x="16" dy="22">snowfall_mm, rain_mm: DOUBLE</tspan>
+      <tspan x="16" dy="22">melt_mm, swe_mm: DOUBLE</tspan>
+      <tspan x="16" dy="22">liquid_water_input_mm: DOUBLE</tspan>
+    </text>
+    <text class="note" x="16" y="245">One row per elevation band and date.</text>
+  </g>
+
   <!-- Selected relationships, routed outside table cards. -->
   <path class="link" d="M290 750V790"/>
   <path class="link" d="M50 490H25V1220H50"/>
@@ -346,6 +389,7 @@
   <path class="link" d="M2120 410H2145V1120H2120"/>
   <path class="link" d="M1880 1465V1505"/>
   <path class="link" d="M2410 480V520"/>
+  <path class="link" d="M2410 1455V1495"/>
 
   <!-- Explicit register avoids implying that all lines are enforced constraints. -->
   <rect class="card" x="50" y="1860" width="2600" height="405" rx="10"/>
@@ -361,6 +405,9 @@
     <tspan x="75" dy="27">  preparation_summary; join: series_id</tspan>
     <tspan x="75" dy="34">series 1 → many preparation donor references</tspan>
     <tspan x="75" dy="27">  join: series.series_id = donor_series_id</tspan>
+    <tspan x="75" dy="34">snowpack_daily 1 → many snowpack_bands</tspan>
+    <tspan x="75" dy="27">  join: label_date; both belong to the single</tspan>
+    <tspan x="75" dy="27">  saved run and are replaced together</tspan>
   </text>
   <text class="register" x="955" y="1962">
     <tspan x="955">ingests 1 → many observations</tspan>
@@ -385,5 +432,5 @@
     <tspan x="1835" dy="34">forecast_snapshots 1 → many forecast_steps</tspan>
     <tspan x="1835" dy="27">  join: station_id (no provider column)</tspan>
   </text>
-  <text class="note" x="50" y="2300">Schema-source diagram; live database not inspected (file locked). ingest_seq is a sequence, not a table. Retired preparation_fits is excluded.</text>
+  <text class="note" x="50" y="2300">Diagram reflects the repository schema. ingest_seq is a sequence, not a table. Retired preparation_fits is excluded.</text>
 </svg>
