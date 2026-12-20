@@ -105,6 +105,7 @@ def test_missing_required_parameter_rejected_but_explicit_missing_is_preserved(c
     assert parse_forecast(data, clock.now).frame.iloc[-1][parameter] == 0
 
 
+@pytest.mark.integration
 def test_snapshot_replacement_pruning_and_failed_sync(project, smhi, routes, clock):
     with TimeSeriesStore(project / "test.duckdb") as store:
         sync = SyncService(
@@ -151,6 +152,7 @@ def test_snapshot_replacement_pruning_and_failed_sync(project, smhi, routes, clo
         assert store._query("SELECT count(*) AS n FROM forecast_steps").iloc[0].n == 0
 
 
+@pytest.mark.integration
 def test_storage_rolls_back_invalid_replacement(project, clock):
     with TimeSeriesStore(project / "test.duckdb") as store:
         snapshot = parse_forecast(forecast_json(clock.now), clock.now)
@@ -162,6 +164,7 @@ def test_storage_rolls_back_invalid_replacement(project, clock):
         pd.testing.assert_frame_equal(before, store.read_forecast(LOCATION.station_id, clock.now))
 
 
+@pytest.mark.integration
 def test_forecast_figure_intervals_missing_values_and_empty_state(project, smhi, routes, clock):
     context = open_context(project, providers={"smhi": smhi})
     try:
@@ -214,6 +217,7 @@ def forecast_context(project, smhi, routes, clock):
     context.close()
 
 
+@pytest.mark.integration
 def test_forecast_subtab_shows_the_full_horizon_without_filters(forecast_context):
     context = forecast_context
     context.store.write_window("2020-01-01", "2020-01-31")
@@ -238,6 +242,7 @@ def test_forecast_subtab_shows_the_full_horizon_without_filters(forecast_context
     assert not any(item["id"] in {"viewer-period", "models-period"} for item in callback["inputs"])
 
 
+@pytest.mark.integration
 def test_models_period_callbacks_use_prepared_range_and_same_winter_presets(forecast_context):
     context = forecast_context
     context.store.write_window("2020-01-01", "2020-01-31")
@@ -284,6 +289,7 @@ def test_models_period_callbacks_use_prepared_range_and_same_winter_presets(fore
         assert response.json["response"]["viewer-period"] == dates
 
 
+@pytest.mark.integration
 def test_reload_callback_refreshes_both_charts_and_reports_partial_failure(
     forecast_context, routes
 ):

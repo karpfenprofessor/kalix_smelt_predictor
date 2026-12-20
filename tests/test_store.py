@@ -6,6 +6,8 @@ import pytest
 from kalix.core.models import SeriesMeta, SeriesSpec, Station
 from kalix.storage import IngestInfo, TimeSeriesStore
 
+pytestmark = pytest.mark.integration
+
 SPEC = SeriesSpec("test", "1", "air_temperature_daily_mean", "temp_c", "Temp")
 OTHER = SeriesSpec("test", "2", "precipitation_daily_sum", "precip_mm", "Precip")
 META = SeriesMeta(unit="°C", time_convention="test", source_parameter="t/1")

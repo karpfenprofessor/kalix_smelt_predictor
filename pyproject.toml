@@ -37,8 +37,11 @@ kalix = ["storage/*.sql"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra -m 'not network' -p no:dash"
-markers = ["network: requires live access to SMHI Open Data or the Copernicus DEM"]
+addopts = "-ra --strict-markers -m 'not network' -p no:dash"
+markers = [
+    "integration: uses DuckDB, archive or raster I/O, Dash callback wiring, or CLI workflows",
+    "network: requires live access to SMHI Open Data or the Copernicus DEM",
+]
 
 [tool.ruff]
 target-version = "py312"

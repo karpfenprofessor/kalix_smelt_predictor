@@ -12,12 +12,21 @@ Python 3.12 via uv. On this Windows machine use the project-local `.\.tools\uv.e
 
 ```powershell
 .\.tools\uv.exe sync --locked
-.\.tools\uv.exe run pytest                                  # offline (network tests deselected by default)
-.\.tools\uv.exe run pytest tests/test_sync.py::test_second_sync_is_incremental_noop
-.\.tools\uv.exe run pytest -m network                       # live SMHI requests
+.\.tools\uv.exe run python -m pytest -m 'not integration and not network'  # fast offline checks
+.\.tools\uv.exe run python -m pytest tests/test_sync.py::test_second_sync_is_incremental_noop
+.\.tools\uv.exe run python -m pytest                                      # full offline suite
+.\.tools\uv.exe run python -m pytest -m network                           # live SMHI and Copernicus checks
 .\.tools\uv.exe run ruff check . ; .\.tools\uv.exe run ruff format --check .
 .\.tools\uv.exe run kalix init | sync | status | prepare | reparse | export <file> | app
 ```
+
+For routine changes, run the smallest relevant test selection. For example, run
+`tests/test_snowpack.py` for calculation or figure changes and
+`tests/test_snowpack_integration.py` for persistence or callback changes. Use the full offline
+suite before merging or after changes that affect several features. Mark tests that exercise
+DuckDB, archive or raster I/O, Dash callback wiring, or CLI workflows with `integration`;
+mocked HTTP alone does not require the marker. When combining markers, include `not network`
+explicitly because command-line `-m` replaces the default selection.
 
 DuckDB permits one writer process: CLI commands fail with `StoreLockedError` while `kalix app` is running.
 

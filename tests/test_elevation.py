@@ -140,6 +140,7 @@ def test_fraction_above_interpolates_within_a_band():
 # -- DEM window --------------------------------------------------------------------
 
 
+@pytest.mark.integration
 def test_fetch_dem_window_mosaics_tiles_and_round_trips_the_archive(tiles):
     window = fetch_dem_window((19.5, 67.5, 20.5, 67.9), opener=tiles)
     assert sorted(tiles.opened) == sorted([tile_url(67, 19), tile_url(67, 20)])
@@ -150,6 +151,7 @@ def test_fetch_dem_window_mosaics_tiles_and_round_trips_the_archive(tiles):
     assert transform.almost_equals(window.transform)
 
 
+@pytest.mark.integration
 def test_fetch_dem_window_maps_failures_to_provider_errors(tiles):
     with pytest.raises(ProviderError, match="not readable"):
         fetch_dem_window((22.5, 67.5, 22.9, 67.9), opener=tiles)  # no such tile
@@ -181,6 +183,7 @@ def elevation_service(tmp_path, clock, tiles):
     store.close()
 
 
+@pytest.mark.integration
 def test_sync_stores_elevation_once_per_outline(elevation_service, tmp_path):
     service = elevation_service
     service.sync([FLOW])
@@ -204,6 +207,7 @@ def test_sync_stores_elevation_once_per_outline(elevation_service, tmp_path):
     assert len(service.calls) == 2  # archive reload recomputes
 
 
+@pytest.mark.integration
 def test_dem_failure_only_adds_a_note(tmp_path, clock):
     def failing(_bounds):
         raise ProviderError("DEM unreachable")
@@ -223,6 +227,7 @@ def test_dem_failure_only_adds_a_note(tmp_path, clock):
     store.close()
 
 
+@pytest.mark.integration
 def test_failed_reload_preserves_previous_boundary_and_elevation(elevation_service, monkeypatch):
     service = elevation_service
     service.sync([FLOW], force_full=True)
@@ -239,6 +244,7 @@ def test_failed_reload_preserves_previous_boundary_and_elevation(elevation_servi
     assert service.store.catchment_elevations() == before_elevation
 
 
+@pytest.mark.integration
 def test_catchment_pair_save_rolls_back_on_failure(elevation_service, monkeypatch):
     from dataclasses import replace
 
@@ -258,6 +264,7 @@ def test_catchment_pair_save_rolls_back_on_failure(elevation_service, monkeypatc
     assert service.store.catchment_elevations() == before_elevation
 
 
+@pytest.mark.integration
 def test_without_dem_source_no_elevation_is_computed(tmp_path, clock):
     store = TimeSeriesStore(tmp_path / "n.duckdb")
     service = SyncService(
@@ -268,6 +275,7 @@ def test_without_dem_source_no_elevation_is_computed(tmp_path, clock):
     store.close()
 
 
+@pytest.mark.integration
 def test_figure_and_summary_rows(elevation_service):
     service = elevation_service
     service.sync([FLOW], force_full=True)
@@ -293,6 +301,7 @@ def test_figure_and_summary_rows(elevation_service):
     assert OUTLET and UP1 and UP2 and GEOMETRY  # shared fixtures are importable
 
 
+@pytest.mark.integration
 def test_refresh_elevation_panel_states(elevation_service, project):
     from kalix.context import open_context
 

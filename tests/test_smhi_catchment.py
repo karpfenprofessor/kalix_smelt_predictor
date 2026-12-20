@@ -171,6 +171,7 @@ def service(tmp_path, wfs, clock):
     store.close()
 
 
+@pytest.mark.integration
 def test_sync_stores_catchment_once_and_archives_the_response(service, wfs, tmp_path):
     service.sync([FLOW])
     assert wfs.kinds == [] and service.store.catchments() == {}
@@ -189,6 +190,7 @@ def test_sync_stores_catchment_once_and_archives_the_response(service, wfs, tmp_
     assert len(wfs.kinds) == 2 * first_requests  # archive reload refreshes the outline
 
 
+@pytest.mark.integration
 def test_normal_sync_preserves_catchment_even_when_station_size_no_longer_matches(service, wfs):
     service.sync([FLOW], force_full=True)
     service.store._con.execute("UPDATE station_catchments SET upstream_area_km2 = 900")
@@ -198,6 +200,7 @@ def test_normal_sync_preserves_catchment_even_when_station_size_no_longer_matche
     assert service.store.catchments()[("smhi", "1456")]["upstream_area_km2"] == 900
 
 
+@pytest.mark.integration
 def test_sync_without_match_or_with_errors_only_adds_notes(tmp_path, clock):
     for wfs, expected in (
         (Wfs(outlet_area=900e6), "No matching"),
@@ -227,6 +230,7 @@ def test_sync_without_match_or_with_errors_only_adds_notes(tmp_path, clock):
     store.close()
 
 
+@pytest.mark.integration
 def test_weather_stations_get_no_catchment_request(tmp_path, wfs, clock):
     weather = SeriesSpec("smhi", "178970", "air_temperature_daily_mean", "t")
     store = TimeSeriesStore(tmp_path / "w.duckdb")
@@ -275,6 +279,7 @@ def test_map_draws_catchment_below_markers_and_fits_the_view():
     assert [trace.type for trace in plain.data] == ["scattermap"]
 
 
+@pytest.mark.integration
 def test_refresh_stations_uses_stored_catchments(wfs, clock, project):
     from kalix.context import open_context
 

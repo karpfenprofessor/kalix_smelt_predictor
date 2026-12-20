@@ -57,6 +57,7 @@ def test_equal_elevations_rejected_and_empty_bands_excluded():
     assert set(frame["lower_m"]) == {500}
 
 
+@pytest.mark.integration
 def test_store_roundtrip_replacement_date_filter_and_candle(tmp_path):
     low, high, _ = stations()
     frame, metadata = calculate(low, high)

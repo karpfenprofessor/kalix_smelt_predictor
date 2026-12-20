@@ -126,11 +126,17 @@ Configure series and model defaults in [`config/catalog.toml`](config/catalog.to
 [`AGENTS.md`](AGENTS.md) for the code layout, data rules, and development guidance.
 
 ```powershell
-.\.tools\uv.exe run pytest              # offline
-.\.tools\uv.exe run pytest -m network   # live SMHI requests
+.\.tools\uv.exe run python -m pytest -m 'not integration and not network'  # fast offline checks
+.\.tools\uv.exe run python -m pytest tests/test_snowpack_integration.py     # focused integration checks
+.\.tools\uv.exe run python -m pytest                                      # full offline suite
+.\.tools\uv.exe run python -m pytest -m network                           # live SMHI and Copernicus checks
 .\.tools\uv.exe run ruff check .
 .\.tools\uv.exe run ruff format --check .
 ```
+
+For routine edits, run the affected test file or start with the fast selection. Add the relevant
+integration tests when changing persistence, callbacks, or CLI behavior. Run the full offline suite
+before merging.
 
 Copernicus DEM data © DLR e.V. and © Airbus Defence and Space GmbH, provided under the
 Copernicus licence.

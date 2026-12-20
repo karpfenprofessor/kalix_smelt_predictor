@@ -8,6 +8,8 @@ from kalix.providers import FetchMode
 from kalix.storage import RawArchive, TimeSeriesStore, sha256_bytes
 from kalix.sync import SyncService
 
+pytestmark = pytest.mark.integration
+
 TEMP = SeriesSpec("smhi", "178970", "air_temperature_daily_mean", "tarfala_temperature_c")
 FLOW = SeriesSpec("smhi", "1456", "discharge_daily_mean", "kaalasjarvi_discharge_m3_s")
 ARCHIVE = "178970/period/corrected-archive/data.csv"
