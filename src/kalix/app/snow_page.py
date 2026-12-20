@@ -107,6 +107,12 @@ def layout(context: AppContext) -> html.Div:
                         "Between these temperatures, precipitation is a snow/rain mix.",
                         className="hint",
                     ),
+                    html.Button("Reset to defaults", id="snow-reset-defaults"),
+                    html.Small(
+                        "Restore recommended settings without recalculating "
+                        "or changing saved results.",
+                        className="hint",
+                    ),
                     html.Hr(),
                     html.Button("Recalculate Snowpack", id="snow-recalculate", className="primary"),
                     html.Small(
@@ -382,15 +388,29 @@ def register(app: Dash, context: AppContext) -> None:
         Output("snow-factor-slider", "value"),
         Output("snow-factor", "value"),
         Output("snow-factor-slider", "max"),
+        Output("snow-t-snow", "value"),
+        Output("snow-t-rain", "value"),
+        Output("snow-t-melt", "value"),
         Input("snow-factor-slider", "value"),
         Input("snow-factor", "value"),
+        Input("snow-reset-defaults", "n_clicks"),
         prevent_initial_call=True,
     )
-    def _factor(slider, number):
+    def _settings(slider, number, _reset):
+        if ctx.triggered_id == "snow-reset-defaults":
+            defaults = SnowParameters()
+            return (
+                defaults.degree_day_factor,
+                defaults.degree_day_factor,
+                max(8, defaults.degree_day_factor),
+                defaults.snow_temperature_c,
+                defaults.rain_temperature_c,
+                defaults.melt_temperature_c,
+            )
         value = slider if ctx.triggered_id == "snow-factor-slider" else number
         if value is None or not isfinite(value) or value < 0:
-            return no_update, no_update, no_update
-        return value, value, max(8, value)
+            return (no_update,) * 6
+        return value, value, max(8, value), no_update, no_update, no_update
 
     @app.callback(
         Output("snow-graph", "figure"),

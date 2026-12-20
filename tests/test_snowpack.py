@@ -277,6 +277,7 @@ def test_dash_layout_and_recalculate_callback(prepared_context):
     assert b"snow-recalculate" in layout.data
     assert b"snow-graph" in layout.data
     assert b"snow-factor-slider" in layout.data
+    assert b"snow-reset-defaults" in layout.data
     assert b"snow-previous" in layout.data
     assert b"snow-next" in layout.data
     dependencies = client.get("/_dash-dependencies").get_json()
@@ -454,11 +455,15 @@ def test_melt_factor_slider_and_number_stay_synchronized(prepared_context, sourc
                 {"id": "snow-factor-slider", "property": "value"},
                 {"id": "snow-factor", "property": "value"},
                 {"id": "snow-factor-slider", "property": "max"},
+                {"id": "snow-t-snow", "property": "value"},
+                {"id": "snow-t-rain", "property": "value"},
+                {"id": "snow-t-melt", "property": "value"},
             ],
             "inputs": [
                 {"id": name, "property": "value", "value": value if name == source else 3}
                 for name in ("snow-factor-slider", "snow-factor")
-            ],
+            ]
+            + [{"id": "snow-reset-defaults", "property": "n_clicks", "value": 0}],
             "changedPropIds": [f"{source}.value"],
         },
     )
@@ -467,4 +472,61 @@ def test_melt_factor_slider_and_number_stay_synchronized(prepared_context, sourc
     assert updated["snow-factor-slider"]["value"] == value
     assert updated["snow-factor"]["value"] == value
     assert updated["snow-factor-slider"]["max"] == max(8, value)
+    assert all(name not in updated for name in ("snow-t-snow", "snow-t-rain", "snow-t-melt"))
     assert context.store.snowpack_run() is None
+
+
+@pytest.mark.parametrize("saved", [False, True])
+def test_reset_defaults_only_changes_controls(prepared_context, saved):
+    context, _ = prepared_context
+    if saved:
+        recalculate_snowpack(
+            context,
+            SnowParameters(
+                degree_day_factor=5,
+                snow_temperature_c=0,
+                rain_temperature_c=2,
+                melt_temperature_c=1,
+            ),
+        )
+    before_run = context.store.snowpack_run()
+    before_daily = context.store.read_snowpack()
+    before_bands = context.store.read_snowpack(per_band=True)
+    client = create_app(context).server.test_client()
+    callback = next(
+        d
+        for d in client.get("/_dash-dependencies").get_json()
+        if "snow-factor-slider.value" in d["output"]
+    )
+    assert callback["prevent_initial_call"]
+    response = client.post(
+        "/_dash-update-component",
+        json={
+            "output": callback["output"],
+            "outputs": [
+                {"id": "snow-factor-slider", "property": "value"},
+                {"id": "snow-factor", "property": "value"},
+                {"id": "snow-factor-slider", "property": "max"},
+                {"id": "snow-t-snow", "property": "value"},
+                {"id": "snow-t-rain", "property": "value"},
+                {"id": "snow-t-melt", "property": "value"},
+            ],
+            "inputs": [
+                {"id": "snow-factor-slider", "property": "value", "value": 12},
+                {"id": "snow-factor", "property": "value", "value": 12},
+                {"id": "snow-reset-defaults", "property": "n_clicks", "value": 1},
+            ],
+            "changedPropIds": ["snow-reset-defaults.n_clicks"],
+        },
+    )
+    assert response.status_code == 200
+    assert response.get_json()["response"] == {
+        "snow-factor-slider": {"value": 3.0, "max": 8},
+        "snow-factor": {"value": 3.0},
+        "snow-t-snow": {"value": -1.0},
+        "snow-t-rain": {"value": 1.0},
+        "snow-t-melt": {"value": 0.0},
+    }
+    assert context.store.snowpack_run() == before_run
+    pd.testing.assert_frame_equal(context.store.read_snowpack(), before_daily)
+    pd.testing.assert_frame_equal(context.store.read_snowpack(per_band=True), before_bands)

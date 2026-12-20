@@ -101,6 +101,9 @@ Changed inputs are flagged in the tab; updates do not automatically recalculate 
 
 The settings panel combines a melt-factor slider with a synchronized numeric input and
 grouped temperature thresholds. Editing settings does not change saved results.
+**Reset to defaults** restores a melt factor of 3 mm/(°C·day), all-snow threshold
+of −1 °C, all-rain threshold of +1 °C, and melt threshold of 0 °C. It only changes
+the controls; click **Recalculate Snowpack** to calculate and save with those settings.
 The chart reads saved catchment SWE and compares it with observed river discharge (right
 axis), where available. An aligned daily water flux panel shows snowfall beside stacked rain
 and actual snowmelt bars, in mm/day across the catchment. Rain + melt is liquid water input
