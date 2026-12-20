@@ -24,6 +24,11 @@ While the app is running, use **Data & Sync** for updates: DuckDB allows one wri
 - **Chart Viewer:** Browse prepared time series, catchment temperature charts, and SMHI
   forecasts for Nikkaluokta A and Tarfala A. Source Data and Models share date controls and
   August–July winter presets; Forecast has its own **Reload forecasts** button.
+  **Models** shows the saved **Catchment SWE (modeled)** curve below the band-temperature
+  chart, in mm water equivalent on the left axis. Stacked daily rain and snowmelt bars use
+  the right axis (mm/day); their total is liquid water input. Hover shows each component and
+  the total. Discharge and snowfall are not included. The chart follows the
+  shared date controls. Browsing never recalculates; dates outside the saved run stay blank.
 - **Data preparation:** Choose a date window, inspect temperature gaps and how they were filled,
   and review model error from leave-one-year-out validation.
 - **Catchment Snowpack:** Configure a degree-day snow model for the prepared elevation bands.
@@ -59,7 +64,8 @@ Other commands (prefix with `.\.tools\uv.exe run`):
 Stored observations keep their original values, quality codes, and gaps. Preparation fills
 temperature gaps first from the other station's observed readings using a seasonal offset
 model, then interpolates remaining gaps of up to three days. Precipitation and discharge are
-never filled. The stored preparation window limits the historical chart viewer and snowpack model.
+never filled. The stored preparation window limits source series in the historical chart viewer
+and new snowpack calculations. Saved SWE remains browsable independently of later window changes.
 
 The **Models** charts estimate daily mean temperatures for 50 m elevation bands. Estimates
 interpolate between the two stations and use a fitted seasonal gradient beyond their elevations,

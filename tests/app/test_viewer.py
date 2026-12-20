@@ -4,6 +4,7 @@ import pytest
 from kalix.app import data_page, prep_page, viewer
 from kalix.app.figures import (
     SeriesView,
+    catchment_swe_figure,
     coverage_figure,
     gap_figure,
     snow_figure,
@@ -56,6 +57,48 @@ def test_figure_builders_handle_units_and_empty_input():
     assert "No data" in timeseries_figure(frame.iloc[0:0], []).layout.annotations[0].text
     assert "No" in snow_figure(pd.DataFrame(), {}).layout.annotations[0].text
     assert "sync" in coverage_figure(pd.DataFrame(), {}).layout.annotations[0].text
+
+
+def test_catchment_swe_figure_overlays_saved_curve_and_stacked_fluxes():
+    index = pd.date_range("2024-01-01", periods=3)
+    snowpack = pd.DataFrame(
+        {
+            "swe_mm": [30, 25, None],
+            "rain_mm": [2, 3, None],
+            "melt_mm": [0, 5, None],
+            "liquid_water_input_mm": [2, 8, None],
+        },
+        index=index,
+    )
+    figure = catchment_swe_figure(snowpack)
+    assert len(figure.data) == 3
+    swe, rain, melt = figure.data
+    assert swe.name == "Catchment SWE (modeled)"
+    assert swe.type == "scatter" and swe.mode == "lines"
+    assert list(swe.y[:2]) == [30, 25]
+    assert pd.isna(swe.y[-1]) and swe.connectgaps is False
+    assert figure.layout.yaxis.title.text == "SWE [mm water equivalent]"
+    assert figure.layout.yaxis2.title.text == "Rain + snowmelt [mm/day]"
+    assert {trace.xaxis for trace in figure.data} == {"x"}
+    assert swe.yaxis == "y"
+    assert rain.yaxis == melt.yaxis == "y2"
+    assert rain.type == melt.type == "bar"
+    # Plotly's default bar borders hide subpixel daily bars in multi-decade views.
+    assert rain.marker.line.width == melt.marker.line.width == 0
+    assert [trace.name for trace in figure.data] == ["Catchment SWE (modeled)", "Rain", "Snowmelt"]
+    assert rain.base == 0
+    assert list(melt.base[:2]) == [2, 3]
+    assert list(rain.y[:2]) == [2, 3]
+    assert list(melt.y[:2]) == [0, 5]
+    assert pd.isna(rain.y[-1]) and pd.isna(melt.y[-1])
+    assert list(melt.customdata[1]) == [5, 8]
+    assert "Liquid water (rain + melt)" in melt.hovertemplate
+    assert "mm/day" in rain.hovertemplate
+    assert swe.zorder > (rain.zorder or 0)
+    assert figure.layout.hovermode == "x unified"
+    assert list(figure.layout.xaxis.range) == [index.min(), index.max()]
+    assert "No saved snowpack" in catchment_swe_figure(snowpack.iloc[:0]).layout.annotations[0].text
+    assert not catchment_swe_figure(snowpack.assign(swe_mm=float("nan"))).data
 
 
 def test_gap_figure_without_data_is_empty():

@@ -1,9 +1,9 @@
-"""Prepared catchment elevation-band temperatures."""
+"""Prepared catchment elevation-band temperatures and saved snow water equivalent."""
 
 import pandas as pd
 from dash import Dash, Input, Output, dcc, html
 
-from kalix.app.figures import band_temperature_figure
+from kalix.app.figures import band_temperature_figure, catchment_swe_figure, empty_figure
 from kalix.app.viewer import full_range, winter_presets
 from kalix.context import AppContext
 from kalix.services import band_temperature_frame
@@ -12,6 +12,18 @@ from kalix.services import band_temperature_frame
 def update_band_temperatures(context: AppContext, start=None, end=None):
     """Build the historical band chart without recalculating any temperatures."""
     return band_temperature_figure(band_temperature_frame(context, start, end))
+
+
+def update_swe(context: AppContext, start=None, end=None):
+    """Browse the latest saved snowpack run without recalculating it."""
+    run = context.store.snowpack_run()
+    if run is None:
+        return empty_figure("Calculate snowpack in the Catchment Snowpack tab first.")
+    first = pd.Timestamp(start or run["start"])
+    last = pd.Timestamp(end or run["end"])
+    frame = context.store.read_snowpack(start, end).set_index("label_date")
+    frame = frame.reindex(pd.date_range(first, last, name="date"))
+    return catchment_swe_figure(frame)
 
 
 def layout(context: AppContext):
@@ -33,7 +45,8 @@ def layout(context: AppContext):
                         display_format="YYYY-MM-DD",
                     ),
                     html.Div(
-                        "Dates are shared with Source Data and apply to catchment temperatures.",
+                        "Dates are shared with Source Data and apply to catchment temperatures "
+                        "and saved SWE.",
                         className="hint",
                     ),
                     html.Button("Full prepared period", id="models-full-range", n_clicks=0),
@@ -60,6 +73,15 @@ def layout(context: AppContext):
                         className="hint",
                     ),
                     dcc.Loading(dcc.Graph(id="models-band-temperature")),
+                    html.P(
+                        "SWE is the modeled, area-weighted catchment snow water equivalent. "
+                        "Daily bars stack rain and snowmelt on the right axis (mm/day); "
+                        "their total is liquid water input. "
+                        "This chart uses the latest saved snowpack run; dates outside that "
+                        "run remain blank. Recalculate in Catchment Snowpack to update it.",
+                        className="hint",
+                    ),
+                    dcc.Loading(dcc.Graph(id="models-swe")),
                 ],
             ),
         ],
@@ -76,3 +98,13 @@ def register(app: Dash, context: AppContext) -> None:
     )
     def _bands(start, end, _tab, _refresh):
         return update_band_temperatures(context, start, end)
+
+    @app.callback(
+        Output("models-swe", "figure"),
+        Input("models-period", "start_date"),
+        Input("models-period", "end_date"),
+        Input("viewer-subtabs", "value"),
+        Input("snow-run-status", "children"),
+    )
+    def _swe(start, end, _tab, _run):
+        return update_swe(context, start, end)

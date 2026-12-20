@@ -33,8 +33,9 @@ def test_app_layout_has_expected_tabs_and_viewer_controls(context):
     assert controls.className == "controls"
     assert controls.children[1].id == "models-period"
     assert output.className == "output"
-    _, band_chart = output.children
+    _, band_chart, _, swe_chart = output.children
     assert band_chart.children.id == "models-band-temperature"
+    assert swe_chart.children.id == "models-swe"
     assert forecast.value == "forecast"
     assert forecast.children.className == "page single"
     assert forecast.children.children.className == "output"

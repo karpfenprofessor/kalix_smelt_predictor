@@ -172,6 +172,70 @@ def timeseries_figure(
     return figure
 
 
+def catchment_swe_figure(frame: pd.DataFrame) -> go.Figure:
+    """Saved catchment SWE and stacked daily rain/melt, without discharge or snowfall."""
+    if frame.empty or frame["swe_mm"].isna().all():
+        return empty_figure("No saved snowpack data in the selected period.")
+    figure = make_subplots(specs=[[{"secondary_y": True}]])
+    figure.add_trace(
+        go.Scatter(
+            x=frame.index,
+            y=frame["swe_mm"],
+            name="Catchment SWE (modeled)",
+            mode="lines",
+            line={"color": PALETTE[0], "width": 2.5},
+            connectgaps=False,
+            zorder=1,
+            hovertemplate="%{x|%Y-%m-%d}<br>%{y:.1f} mm<extra>Catchment SWE (modeled)</extra>",
+        ),
+        secondary_y=False,
+    )
+    for column, label, color, base in (
+        ("rain_mm", "Rain", "#0891b2", 0),
+        ("melt_mm", "Snowmelt", PALETTE[1], frame["rain_mm"]),
+    ):
+        figure.add_trace(
+            go.Bar(
+                x=frame.index,
+                y=frame[column],
+                name=label,
+                marker_color=color,
+                # Borderless bars remain visible when daily widths are below one pixel.
+                marker_line_width=0,
+                opacity=0.65,
+                width=0.8 * 24 * 60 * 60 * 1000,
+                base=base,
+                customdata=frame[[column, "liquid_water_input_mm"]].to_numpy(),
+                hovertemplate=(
+                    label + ": %{customdata[0]:.1f} mm/day"
+                    "<br>Liquid water (rain + melt): %{customdata[1]:.1f} mm/day"
+                    "<extra>" + label + "</extra>"
+                ),
+            ),
+            secondary_y=True,
+        )
+    figure.update_layout(
+        template="plotly_white",
+        title="Catchment SWE (modeled)",
+        height=380,
+        hovermode="x unified",
+        barmode="overlay",
+        legend={"orientation": "h", "y": -0.15},
+        margin={"l": 60, "r": 80, "t": 50, "b": 65},
+    )
+    figure.update_yaxes(
+        title_text="SWE [mm water equivalent]", rangemode="tozero", secondary_y=False
+    )
+    figure.update_yaxes(
+        title_text="Rain + snowmelt [mm/day]",
+        rangemode="tozero",
+        showgrid=False,
+        secondary_y=True,
+    )
+    figure.update_xaxes(range=[frame.index.min(), frame.index.max()], hoverformat="%Y-%m-%d")
+    return figure
+
+
 def snow_figure(
     frame: pd.DataFrame,
     zone_labels: dict[str, str],

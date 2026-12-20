@@ -8,7 +8,7 @@ from snowpack_data import band_frame
 
 from kalix.analysis.forcing import ForcingGapError
 from kalix.analysis.snow import SnowParameters
-from kalix.app import create_app, snow_page
+from kalix.app import create_app, models_page, snow_page, viewer
 from kalix.context import open_context
 from kalix.services import recalculate_snowpack, snowpack_input_summary
 
@@ -96,6 +96,41 @@ def test_legacy_model_run_is_marked_stale(prepared_context):
         context.store.read_snowpack(per_band=True), context.store.read_snowpack(), run
     )
     assert snowpack_input_summary(context)["stale"]
+
+
+def test_models_reads_saved_swe_without_recalculating(prepared_context):
+    context, _ = prepared_context
+    empty = models_page.update_swe(context, "2023-08-01", "2024-07-31")
+    assert "Calculate snowpack" in empty.layout.annotations[0].text
+    run = recalculate_snowpack(context, SnowParameters())
+    saved = context.store.read_snowpack().set_index("label_date")
+    # Browsing the saved run is independent of later preparation-window changes.
+    context.store.write_window("2024-01-01", "2024-01-31")
+    figure = models_page.update_swe(context, "2023-07-31", "2024-08-03")
+    assert len(figure.data) == 3
+    swe, rain, melt = figure.data
+    assert pd.isna(swe.y[0]) and pd.isna(swe.y[-1])
+    assert list(swe.y[1:-1]) == list(saved["swe_mm"])
+    assert list(rain.y[1:-1]) == list(saved["rain_mm"])
+    assert list(melt.y[1:-1]) == list(saved["melt_mm"])
+    assert pd.isna(rain.y[0]) and pd.isna(melt.y[-1])
+    assert context.store.snowpack_run() == run
+    outside = models_page.update_swe(context, "2026-01-01", "2026-02-01")
+    assert "No saved snowpack data" in outside.layout.annotations[0].text
+    options = viewer.layout(context).children[0].children[1].options
+    assert [option["value"] for option in options] == [
+        spec.series_id for spec in context.catalog.series
+    ]
+    full = models_page.update_swe(context)
+    assert list(full.data[0].y) == list(saved["swe_mm"])
+
+
+def test_models_swe_refreshes_after_snowpack_recalculation(context):
+    app = create_app(context)
+    callback = app.callback_map["models-swe.figure"]
+    assert {"id": "snow-run-status", "property": "children"} in callback["inputs"]
+    assert {"id": "models-period", "property": "start_date"} in callback["inputs"]
+    assert {"id": "models-period", "property": "end_date"} in callback["inputs"]
 
 
 def test_atomic_rollback_and_date_filter(prepared_context):
