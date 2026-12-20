@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
@@ -10,8 +11,10 @@ from pathlib import Path
 import httpx
 import pytest
 
+from kalix.core.config import load_config
 from kalix.providers.smhi import SmhiProvider
 from kalix.providers.smhi.client import SmhiClient
+from kalix.providers.smhi.forecast import PARAMETERS, forecast_url
 
 FIXTURES = Path(__file__).parent / "fixtures"
 PROJECT_CATALOG = Path(__file__).resolve().parents[1] / "config" / "catalog.toml"
@@ -76,6 +79,37 @@ def daily_rows(start: str, values: list[float | None], quality: str = "G"):
         ((first + timedelta(days=i)).isoformat(), "" if v is None else f"{v}", quality)
         for i, v in enumerate(values)
     ]
+
+
+def forecast_json(now: datetime | None = None) -> dict:
+    """A synthetic run with past data and 1-, 3-, and 6-hour forecast intervals."""
+    now = (now or datetime.now(UTC)).replace(minute=0, second=0, microsecond=0)
+    return {
+        "createdTime": (now - timedelta(minutes=10)).isoformat(),
+        "referenceTime": (now - timedelta(hours=1)).isoformat(),
+        "geometry": {"type": "Point", "coordinates": [19.04, 67.85]},
+        "timeSeries": [
+            {
+                "time": (now + timedelta(hours=end)).isoformat(),
+                "intervalParametersStartTime": (now + timedelta(hours=start)).isoformat(),
+                "data": {
+                    "air_temperature": -7 + end,
+                    "precipitation_amount_mean": 1.5,
+                    "wind_speed": 2.0,
+                    "wind_speed_of_gust": 4.0,
+                },
+            }
+            for start, end in [(-2, -1), (-1, 0), (0, 1), (1, 4), (4, 10)]
+        ],
+    }
+
+
+@pytest.fixture
+def forecast_routes(project, routes):
+    for location in load_config(project).catalog.forecasts:
+        url = forecast_url(location) + "?parameters=" + ",".join(PARAMETERS)
+        routes[url] = json.dumps(forecast_json()).encode()
+    return routes
 
 
 class Routes:

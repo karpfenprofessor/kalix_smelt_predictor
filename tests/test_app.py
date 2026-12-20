@@ -38,7 +38,7 @@ def seasonal(offset: float) -> list[float]:
 
 
 @pytest.fixture
-def served(routes):
+def served(routes, forecast_routes):
     n = len(pd.date_range(START, END))
     for station, name, offset in (("179960", "Nikkaluokta A", 0.0), ("178970", "Tarfala A", -6.0)):
         content = metobs_csv(
@@ -86,6 +86,28 @@ def test_app_builds_layout_with_three_tabs(context):
         "Data & Sync",
     ]
     assert len(app.callback_map) >= 4
+
+
+def test_chart_viewer_has_source_data_and_models_subtabs(context):
+    app = create_app(context)
+    subtabs = app.layout().children[1].children[0].children
+    assert subtabs.id == "viewer-subtabs"
+    assert subtabs.value == "source-data"
+    assert [tab.label for tab in subtabs.children] == ["Source Data", "Models"]
+    source_data, models = subtabs.children
+    assert source_data.value == "source-data"
+    controls, output = source_data.children.children
+    assert controls.children[1].id == "viewer-series"
+    assert controls.children[3].id == "viewer-period"
+    assert output.children.children.id == "viewer-graph"
+    assert models.value == "models"
+    assert models.children.className == "page"
+    controls, output = models.children.children
+    assert controls.className == "controls"
+    assert controls.children[1].id == "models-series"
+    assert controls.children[3].id == "models-period"
+    assert output.className == "output"
+    assert output.children.id == "models-charts"
 
 
 def test_data_refresh_actions_are_explicit(context):
@@ -251,8 +273,13 @@ def test_cli_init_sync_status_export(project, smhi, served, monkeypatch, capsys)
     assert main([*root, "sync"]) == 0
     assert main([*root, "sync"]) == 0
     output = capsys.readouterr().out
+    assert "Forecast Nikkaluokta A" in output and "Forecast Tarfala A" in output
     assert "Total: 0 inserted, 0 updated." in output
     assert "Prepared nikkaluokta_temperature_c" in output
+    forecast_calls = sum("snow1g" in url for url in served.calls)
+    assert forecast_calls == 4
+    assert main([*root, "sync", "--series", "nikkaluokta_temperature_c"]) == 0
+    assert sum("snow1g" in url for url in served.calls) == forecast_calls
     assert main([*root, "status"]) == 0
     target = project / "exports" / "kalix.csv"
     assert main([*root, "export", str(target), "--series", "tarfala_temperature_c"]) == 0
@@ -264,6 +291,28 @@ def test_cli_init_sync_status_export(project, smhi, served, monkeypatch, capsys)
     ]
     assert main([*root, "export", str(project / "x.txt")]) == 2
     assert main([*root, "sync", "--series", "unknown"]) == 1
+
+
+def test_cli_forecast_failure_reports_error_without_losing_observations(
+    project, smhi, served, monkeypatch, capsys
+):
+    import kalix.cli
+
+    for url in list(served.responses):
+        if "snow1g" in url:
+            served[url] = 503
+    monkeypatch.setattr(
+        kalix.cli, "open_context", lambda root: open_context(root, providers={"smhi": smhi})
+    )
+    assert main(["--root", str(project), "sync"]) == 1
+    output = capsys.readouterr().out
+    assert "Forecast Nikkaluokta A (179960): FAILED" in output
+    assert "Prepared nikkaluokta_temperature_c" in output
+    context = open_context(project, providers={"smhi": smhi})
+    try:
+        assert not context.store.read_frame(context.catalog.series).empty
+    finally:
+        context.close()
 
 
 def test_station_table_and_map_after_sync(synced):
@@ -322,8 +371,8 @@ def test_winter_presets_start_with_the_current_winter():
         "Winter 2022/23",
         "Winter 2021/22",
     ]
-    assert (presets[0].start, presets[0].end) == ("2026-09-01", "2027-07-31")
-    assert (presets[-1].start, presets[-1].end) == ("2021-09-01", "2022-07-31")
+    assert (presets[0].start, presets[0].end) == ("2026-08-01", "2027-07-31")
+    assert (presets[-1].start, presets[-1].end) == ("2021-08-01", "2022-07-31")
 
 
 def test_winter_presets_before_august_use_the_winter_still_running():
@@ -336,14 +385,26 @@ def test_winter_presets_before_august_use_the_winter_still_running():
     assert presets[1].label == "Winter 2024/25"
 
 
-def test_winter_presets_in_summer_show_the_upcoming_winter_unlabeled():
+@pytest.mark.parametrize("day", [1, 15, 31])
+def test_winter_presets_in_august_show_the_current_winter(day):
     from datetime import date
 
     from kalix.app.viewer import winter_presets
 
-    presets = winter_presets(date(2026, 8, 15))
-    assert presets[0].label == "Winter 2026/27"
+    presets = winter_presets(date(2026, 8, day))
+    assert presets[0].label == "Winter 2026/27 (current)"
     assert presets[1].label == "Winter 2025/26"
+    assert (presets[0].start, presets[0].end) == ("2026-08-01", "2027-07-31")
+
+
+def test_winter_presets_on_july_31_keep_the_previous_winter_current():
+    from datetime import date
+
+    from kalix.app.viewer import winter_presets
+
+    presets = winter_presets(date(2026, 7, 31))
+    assert presets[0].label == "Winter 2025/26 (current)"
+    assert (presets[0].start, presets[0].end) == ("2025-08-01", "2026-07-31")
 
 
 def test_winter_preset_callback_sets_date_range(context):
@@ -353,7 +414,7 @@ def test_winter_preset_callback_sets_date_range(context):
     callback = app.callback_map
     assert any("viewer-period.start_date" in key for key in callback)
     preset = winter_presets()[1]
-    assert preset.start.endswith("-09-01") and preset.end.endswith("-07-31")
+    assert preset.start.endswith("-08-01") and preset.end.endswith("-07-31")
 
 
 NIKKALUOKTA = "nikkaluokta_temperature_c"

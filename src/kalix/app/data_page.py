@@ -352,7 +352,6 @@ def layout(_context: AppContext) -> html.Div:
                     ),
                 ],
             ),
-            dcc.Store(id="data-refresh", data=0),
         ],
     )
 

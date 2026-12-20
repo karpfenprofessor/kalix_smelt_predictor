@@ -38,6 +38,76 @@ def empty_figure(message: str) -> go.Figure:
     return figure
 
 
+def forecast_figure(frame: pd.DataFrame, station_name: str) -> go.Figure:
+    """Native forecast steps; precipitation is an interval total, not an hourly rate."""
+    if frame.empty:
+        return empty_figure(
+            f"{station_name}: no future forecast saved – use Reload forecast or Data & Sync."
+        )
+    figure = make_subplots(specs=[[{"secondary_y": True}]])
+    # Explicit UTC wall times avoid browser-local timezone changes on the axes.
+    times = pd.to_datetime(frame.valid_at, utc=True).dt.tz_localize(None)
+    starts = pd.to_datetime(frame.interval_start, utc=True).dt.tz_localize(None)
+    figure.add_trace(
+        go.Scatter(
+            x=times,
+            y=frame.air_temperature,
+            name="Temperature",
+            mode="lines",
+            connectgaps=False,
+            line={"color": PALETTE[1]},
+            zorder=1,
+            hovertemplate="%{x|%Y-%m-%d %H:%M} UTC<br>%{y} °C<extra>Temperature</extra>",
+        ),
+        secondary_y=False,
+    )
+    figure.add_trace(
+        go.Bar(
+            x=starts + (times - starts) / 2,
+            y=frame.precipitation_amount_mean,
+            width=(times - starts).dt.total_seconds() * 1000,
+            name="Mean precipitation",
+            marker_color="rgba(114, 158, 220, 0.65)",
+            customdata=list(
+                zip(
+                    starts.dt.strftime("%Y-%m-%d %H:%M"),
+                    times.dt.strftime("%Y-%m-%d %H:%M"),
+                    strict=True,
+                )
+            ),
+            hovertemplate=(
+                "%{customdata[0]} – %{customdata[1]} UTC<br>"
+                "%{y} mm over this interval<extra>Mean precipitation</extra>"
+            ),
+        ),
+        secondary_y=True,
+    )
+    metadata = frame.iloc[0]
+    figure.update_layout(
+        title={
+            "text": (
+                f"{station_name} — SMHI SNOW1g"
+                f"<br><sup>Issued {metadata.created_at:%Y-%m-%d %H:%M} UTC; "
+                f"fetched {metadata.fetched_at:%Y-%m-%d %H:%M} UTC; "
+                f"grid {metadata.latitude:.5f}° N, {metadata.longitude:.5f}° E</sup>"
+            )
+        },
+        template="plotly_white",
+        height=420,
+        margin={"t": 110},
+        legend={"orientation": "h", "y": -0.12},
+    )
+    figure.update_xaxes(title_text="Forecast time [UTC]")
+    figure.update_yaxes(title_text="Temperature [°C]", zeroline=True, secondary_y=False)
+    figure.update_yaxes(
+        title_text="Precipitation [mm / interval]",
+        rangemode="tozero",
+        showgrid=False,
+        secondary_y=True,
+    )
+    return figure
+
+
 def timeseries_figure(
     frame: pd.DataFrame,
     series: Sequence[SeriesView],

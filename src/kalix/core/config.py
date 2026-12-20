@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import tomllib
 from dataclasses import dataclass, field
@@ -49,13 +50,35 @@ class PreparationConfig:
 
 
 @dataclass(frozen=True)
+class ForecastLocation:
+    station_id: str
+    name: str
+    longitude: float
+    latitude: float
+
+    def __post_init__(self) -> None:
+        if (
+            not self.station_id
+            or not self.name
+            or not math.isfinite(self.longitude)
+            or not math.isfinite(self.latitude)
+            or not -180 <= self.longitude <= 180
+            or not -90 <= self.latitude <= 90
+        ):
+            raise ValueError("Invalid forecast location.")
+
+
+@dataclass(frozen=True)
 class Catalog:
     series: tuple[SeriesSpec, ...]
     archive_refresh_days: int = 30
     snow: SnowConfig | None = None
     preparation: PreparationConfig | None = None
+    forecasts: tuple[ForecastLocation, ...] = ()
 
     def __post_init__(self) -> None:
+        if len({point.station_id for point in self.forecasts}) != len(self.forecasts):
+            raise ValueError("Duplicate forecast station.")
         seen_ids, seen_aliases = set(), set()
         for spec in self.series:
             if spec.series_id in seen_ids:
@@ -146,6 +169,15 @@ def parse_catalog(text: str) -> Catalog:
         archive_refresh_days=int(settings.get("archive_refresh_days", 30)),
         snow=snow,
         preparation=preparation,
+        forecasts=tuple(
+            ForecastLocation(
+                station_id=str(entry["station"]),
+                name=str(entry["name"]),
+                longitude=float(entry["longitude"]),
+                latitude=float(entry["latitude"]),
+            )
+            for entry in data.get("forecasts", [])
+        ),
     )
 
 

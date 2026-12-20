@@ -32,10 +32,20 @@ DuckDB allows only one writing process: while the app is running, the CLI report
 
 ## Interface
 
-- **Chart Viewer** – choose series and period, plus winter presets (each 1 September to
-  31 July of the following year: the current or upcoming winter and the five before it).
+- **Chart Viewer** – two sub-tabs: *Source Data* contains the existing chart controls;
+  *Models* shows a weather forecast chart for Nikkaluokta A and Tarfala A, each combining
+  a temperature line (left axis, °C) and precipitation bars (right axis, mm per interval).
+  Its sidebar matches Source Data: an observation-series checklist, date range, August–July
+  winter presets and a **Full prepared period** button, reserved for future model charts.
+  The weather forecasts are independent of these filters: both stations always show their
+  full available future period. Each forecast has a top-right **Reload forecast** button,
+  which fetches and redraws only that station, with a success/error message beside it.
+  The button is disabled while loading and remains available when no forecast is saved.
+  In *Source Data*, choose series and
+  period, plus winter presets
+  (each 1 August to 31 July of the following year: the current winter and the five before it).
   One chart per unit; gaps stay visible as breaks; the original quality code is shown in
-  the tooltip. Only prepared data is shown (period and prepared temperatures from the data
+  the tooltip. Source Data shows only prepared data (period and prepared temperatures from the data
   preparation); the "Full prepared period" button sets the period to the stored window.
 - **Data preparation** – gaps in the temperature series: source per day as a calendar, gap
   list with outcome, height-offset model (coefficients, offset curve, residual deviation),
@@ -86,6 +96,8 @@ discharge: date in Swedish local time).
 
 ### Synchronization
 
+The following archive and revision rules apply to **observations**, not forecasts.
+
 1. Download the payload and compute its SHA-256; unchanged compared with the last
    successful fetch of the same URL → do nothing.
 2. Store the raw data unchanged under `data/raw/`.
@@ -99,12 +111,48 @@ discharge: date in Swedish local time).
 The Data tab has source-sync actions:
 
 - **Sync station data** updates observations and station details and recalculates prepared
-  temperatures. Persisted catchment boundaries and elevation data stay untouched, even if
+  temperatures. It also refreshes weather forecasts. Persisted catchment boundaries and
+  elevation data stay untouched, even if
   missing or station metadata changes. No SMHI catchment or Copernicus requests are made.
 - **Reload all source data** additionally requests the full observation archives and reloads
   catchment boundaries and elevation data (`kalix sync --archive` in the CLI). Use it to load
   catchment data initially or retry a failed refresh. This is not a database reset: unchanged
   observation files are skipped, changes are merged, and existing records are retained.
+
+### Weather forecasts
+
+SMHI's [SNOW1g v1 API](https://opendata.smhi.se/metfcst/snow1gv1) provides point forecasts
+about ten days ahead, without an API key. The older PMP3g v2 API was retired in March 2026.
+Forecast locations are explicit `[[forecasts]]` entries in `config/catalog.toml`, using
+the current station coordinates from SMHI metadata. The API returns the nearest grid
+point (approximately 2.5 km grid); this is not a station measurement, and mountain
+topography, especially at Tarfala, may differ from the model grid.
+
+The parameter list is sent with literal commas: SMHI does not correctly handle
+percent-encoded commas (`%2C`) and may silently return only temperature. Every step
+must contain the requested temperature and precipitation fields before a snapshot can
+replace saved data; explicit missing values are still preserved as NULL.
+
+Both source-sync buttons and an unfiltered `kalix sync` fetch the full available forecast
+for each configured location, requesting temperature, mean precipitation, wind and gusts.
+`kalix sync --series …` remains observation-only; `kalix prepare`, `reparse` and catchment
+rebuilds do not fetch forecasts. Fetch failures appear in the sync output and cause a
+nonzero CLI exit status without discarding successful observation updates.
+
+`forecast_snapshots` and `forecast_steps` store only the latest successful forecast per
+station, atomically replaced on refresh. Only valid times strictly after the sync time
+are saved; expired steps are pruned on sync and hidden on every read. No historical
+forecast runs, raw forecast files or forecast revisions are archived. A failed or malformed
+response preserves the previous snapshot's future steps; older issues cannot replace newer
+ones. An expired forecast displays an empty-state message until the next successful sync.
+
+The Models charts use native forecast timestamps in **UTC**, independent of the historical
+preparation window. Each chart shows issue/fetch times and the actual grid coordinates.
+Steps become coarser later in the forecast. Precipitation (`kg/m²`, equivalent to mm of
+water) is a total from `intervalParametersStartTime` to the valid time, **not mm/hour**.
+Bars span that interval and hover text shows both endpoints; a first interval overlapping
+the current time is retained in full, not prorated. SMHI's missing sentinel `9999` becomes
+NULL, never zero or an interpolated value. Forecasts do not feed the SWE model or preparation.
 
 ### Station data
 

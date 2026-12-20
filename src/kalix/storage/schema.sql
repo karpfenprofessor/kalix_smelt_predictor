@@ -1,7 +1,27 @@
--- Schema version 7. Applied by kalix.storage.store.TimeSeriesStore.
+-- Schema version 9. Applied by kalix.storage.store.TimeSeriesStore.
 -- Statements are idempotent; version 2 adds the station detail columns, version 3 the preparation tables, version 4 the preparation window, version 6 the station catchments, version 7 their elevation distribution.
 
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
+
+-- Version 9: one current forecast per station, with no revision/raw archive.
+CREATE TABLE IF NOT EXISTS forecast_snapshots (
+    station_id VARCHAR PRIMARY KEY,
+    created_at TIMESTAMP NOT NULL,
+    reference_at TIMESTAMP NOT NULL,
+    fetched_at TIMESTAMP NOT NULL,
+    longitude DOUBLE NOT NULL,
+    latitude DOUBLE NOT NULL
+);
+CREATE TABLE IF NOT EXISTS forecast_steps (
+    station_id VARCHAR NOT NULL,
+    valid_at TIMESTAMP NOT NULL,
+    interval_start TIMESTAMP NOT NULL,
+    air_temperature DOUBLE,
+    precipitation_amount_mean DOUBLE,
+    wind_speed DOUBLE,
+    wind_speed_of_gust DOUBLE,
+    PRIMARY KEY (station_id, valid_at)
+);
 
 CREATE TABLE IF NOT EXISTS stations (
     provider VARCHAR NOT NULL,

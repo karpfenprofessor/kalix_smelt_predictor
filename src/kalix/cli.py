@@ -29,7 +29,9 @@ def cmd_init(context: AppContext, _args) -> int:
 
 def cmd_sync(context: AppContext, args) -> int:
     specs = context.catalog.select(_series_keys(args.series))
-    reports, prepared = sync_and_prepare(context, specs, force_full=args.archive)
+    reports, prepared = sync_and_prepare(
+        context, specs, force_full=args.archive, include_forecasts=not args.series
+    )
     for report in reports:
         print(report.summary())
     inserted = sum(report.inserted for report in reports)
