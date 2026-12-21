@@ -5,14 +5,26 @@ They combine store reads with pure analysis functions so UI callbacks stay thin.
 
 from __future__ import annotations
 
+import json
+import pickle
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from hashlib import sha256
+from importlib.metadata import version
 
 import pandas as pd
 
 from kalix.analysis.band_temperature import band_temperatures
 from kalix.analysis.coverage import Gap, completeness, gap_window, gap_windows, summarize
+from kalix.analysis.discharge import (
+    MODEL_VERSION,
+    ORIGINAL_TREE_FEATURES,
+    DischargeResult,
+    FittedDischargeModel,
+    TreeFeatures,
+    evaluate_discharge,
+    fit_discharge,
+)
 from kalix.analysis.forcing import ForcingGapError, build_forcing, latest_complete_start
 from kalix.analysis.preparation import (
     INTERPOLATED,
@@ -618,6 +630,164 @@ def recalculate_snowpack(context: AppContext, parameters: SnowParameters) -> dic
     }
     context.store.replace_snowpack(result.bands, result.daily, metadata)
     return context.store.snowpack_run()
+
+
+def discharge_training_inputs(context: AppContext) -> tuple[pd.DataFrame, dict]:
+    """Read matched, current snowpack and raw observations without changing either.
+
+    Missing-precipitation flags can only be reconstructed from current observations
+    when the saved snowpack fingerprint still matches its forcing.
+    """
+    snow = context.catalog.snow
+    run = context.store.snowpack_run()
+    window = context.store.read_window()
+    if snow is None or not snow.discharge or run is None or window is None:
+        raise ValueError("Prepare catchment data and recalculate snowpack before training.")
+    discharge = context.catalog.by_alias(snow.discharge)
+    precipitation = context.catalog.by_alias(snow.precipitation)
+    if run.get("catchment") != f"{discharge.provider}:{discharge.station_id}":
+        raise ValueError("Saved snowpack belongs to a different discharge catchment.")
+    if run.get("precipitation_series") != precipitation.series_id:
+        raise ValueError("Saved snowpack uses a different precipitation series. Recalculate it.")
+    if (
+        pd.Timestamp(run["start"]) != window[0]
+        or pd.Timestamp(run["end"]) != window[1]
+        or snowpack_input_summary(context)["stale"]
+    ):
+        raise ValueError("Saved snowpack is stale. Recalculate it before training.")
+    frame, _ = snowpack_frame(context, *window)
+    observed_precipitation = context.store.read_frame([precipitation], *window)
+    frame["precipitation_missing"] = (
+        observed_precipitation[precipitation.alias].reindex(frame.index).isna()
+    )
+    frame = frame[["discharge_m3_s", "rain_mm", "melt_mm", "swe_mm", "precipitation_missing"]]
+    source = {
+        "version": MODEL_VERSION,
+        "snowpack_run": run,
+        "discharge_series": discharge.series_id,
+        "precipitation_series": precipitation.series_id,
+    }
+    fingerprint = sha256(
+        (frame.to_csv() + json.dumps(source, sort_keys=True)).encode("utf-8")
+    ).hexdigest()
+    return frame, {**source, "input_hash": fingerprint}
+
+
+def _discharge_libraries() -> dict:
+    return {name: version(name) for name in ("scikit-learn", "scipy", "numpy")}
+
+
+def train_discharge_model(
+    context: AppContext,
+    *,
+    test_years: int | None = 5,
+    tree_features: TreeFeatures = ORIGINAL_TREE_FEATURES,
+) -> DischargeResult:
+    """Evaluate historical models only on explicit request; no database writes."""
+    frame, source = discharge_training_inputs(context)
+    result = evaluate_discharge(frame, test_years=test_years, tree_features=tree_features)
+    result.metadata.update(
+        {
+            **source,
+            "trained_at": pd.Timestamp.now(tz="UTC").isoformat(),
+            "libraries": _discharge_libraries(),
+            "validation": (
+                "Expanding earlier-years training; complete August–July calendar test years. "
+                "Daily estimates use yesterday's observed flow and today's historical rain/melt."
+            ),
+            "limitation": (
+                "Conditional on the saved snowpack and prepared temperatures. Upstream "
+                "preparation may use later observations; snow parameters are not refitted "
+                "within folds. These are not end-to-end operational forecast scores. "
+                "Do not tune snow settings on held-out discharge and treat these scores "
+                "as independent validation. Rain/melt effects are associations, not causes."
+            ),
+        }
+    )
+    return result
+
+
+def fit_final_discharge_model(
+    context: AppContext,
+    model: str,
+    *,
+    expected_input_hash: str | None = None,
+    tree_features: TreeFeatures = ORIGINAL_TREE_FEATURES,
+) -> dict:
+    """Fit on all eligible data and atomically save locally generated fitted state.
+
+    Serialization is intentionally separate from pure analysis and from the store.
+    Pickle artifacts must only come from this trusted local database, never uploads.
+    A failed validation, fit, serialization, or write preserves the saved model.
+    """
+    frame, source = discharge_training_inputs(context)
+    if expected_input_hash is not None and source["input_hash"] != expected_input_hash:
+        raise ValueError(
+            "Inputs changed since evaluation. Run evaluation again before final fitting."
+        )
+    fitted = fit_discharge(frame, model, tree_features=tree_features)
+    metadata = {
+        **fitted.metadata,
+        **source,
+        "libraries": _discharge_libraries(),
+        "artifact_format": "local-pickle-v1",
+    }
+    fitted.metadata = metadata.copy()
+    artifact = pickle.dumps(fitted, protocol=5)
+    metadata["artifact_sha256"] = sha256(artifact).hexdigest()
+    context.store.replace_discharge_model(artifact, metadata)
+    return context.store.discharge_model_metadata()
+
+
+def load_discharge_model(context: AppContext) -> FittedDischargeModel:
+    """Restore only the app's trusted local artifact, with strict compatibility checks.
+
+    Never call on a database supplied by an untrusted party: pickle is not a safe
+    interchange format. UI status reads metadata only and never deserializes a model.
+    """
+    saved = context.store.read_discharge_model()
+    if saved is None:
+        raise ValueError("No final discharge model saved. Fit on all available years first.")
+    artifact, metadata = saved
+    if (
+        metadata.get("version") != MODEL_VERSION
+        or metadata.get("libraries") != _discharge_libraries()
+        or metadata.get("artifact_format") != "local-pickle-v1"
+    ):
+        raise ValueError("Saved model format or library versions changed. Refit the final model.")
+    if metadata.get("artifact_sha256") != sha256(artifact).hexdigest():
+        raise ValueError("Saved model artifact is damaged. Refit the final model.")
+    fitted = pickle.loads(artifact)
+    if (
+        not isinstance(fitted, FittedDischargeModel)
+        or fitted.model != metadata.get("model")
+        or list(fitted.features) != metadata.get("features")
+    ):
+        raise ValueError("Saved model does not match its provenance. Refit the final model.")
+    fitted.metadata = metadata
+    return fitted
+
+
+def discharge_model_summary(context: AppContext) -> dict | None:
+    """Inspect saved final-model provenance and staleness without deserialization."""
+    metadata = context.store.discharge_model_metadata()
+    if metadata is None:
+        return None
+    reason = ""
+    if (
+        metadata.get("version") != MODEL_VERSION
+        or metadata.get("libraries") != _discharge_libraries()
+        or metadata.get("artifact_format") != "local-pickle-v1"
+    ):
+        reason = "Model format or library versions changed. Refit the final model."
+    else:
+        try:
+            _, source = discharge_training_inputs(context)
+            if source["input_hash"] != metadata.get("input_hash"):
+                reason = "Inputs changed since fitting. Evaluate and fit again to update the model."
+        except ValueError as error:
+            reason = str(error)
+    return {"metadata": metadata, "stale": bool(reason), "reason": reason}
 
 
 @dataclass

@@ -279,3 +279,12 @@ CREATE TABLE IF NOT EXISTS snowpack_bands (
     liquid_water_input_mm DOUBLE NOT NULL,
     PRIMARY KEY (label_date, lower_m)
 );
+
+-- Version 12: latest explicitly accepted all-data discharge model and its provenance.
+-- Artifact is produced locally by services; metadata can be read without deserializing it.
+CREATE TABLE IF NOT EXISTS discharge_models (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    fitted_at TIMESTAMP NOT NULL,
+    metadata VARCHAR NOT NULL,
+    artifact BLOB NOT NULL
+);

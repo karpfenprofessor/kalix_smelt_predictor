@@ -35,6 +35,10 @@ DuckDB allows one writing process.
   stay blank.
 - **Catchment Snowpack:** Configure a degree-day snow model for the prepared elevation bands.
   Explicitly recalculate and replace daily snow storage and liquid water input in DuckDB.
+- **Discharge Model:** Evaluate historical discharge models on the latest five eligible
+  August–July years (or all eligible years), then separately fit and save the selected model
+  on all eligible data. Inspect held-out flow, seasonal and flow-level scores, and fitted
+  responses to rain and melt. Weather forecasts are not used.
 - **Data:** Update data and inspect station details in **Stations**, view the catchment map and
   elevation distribution in **Catchment**, and inspect observation coverage in **Quality**.
   In **Preparation**, choose a date window, inspect temperature gaps and how they were filled, and
@@ -138,6 +142,130 @@ There is no scenario envelope for this single-run model.
 
 Parameters are not independently calibrated. The model omits liquid-water retention,
 refreezing, sublimation, glaciers, and runoff routing.
+
+### Historical discharge models
+
+After preparing catchment data and calculating snowpack, open **Discharge Model** and click
+**Run evaluation**. It uses saved, catchment-weighted daily rain and melt and raw observed
+Kaalasjärvi discharge. Stale snowpack, changed preparation windows, and mismatched catchment or
+precipitation sources block training until snowpack is recalculated.
+
+The original estimates remain available, with an optional selected-feature tree model:
+
+| Model | Inputs and interpretation |
+| --- | --- |
+| Yesterday's flow | Persistence benchmark: today's discharge equals yesterday's measurement. |
+| Rain/melt routing | Nonnegative distributed-lag regression: a fitted baseline, yesterday's measured flow (coefficient constrained to 0–1), and separate rain/melt lag weights. |
+| Trees: original | Shallow histogram gradient-boosted trees using yesterday's measured flow, season, and rain/melt lag features. |
+| Trees: flow + season | The same tree settings without rain/melt: compare against the full tree model to assess the extra inputs' predictive value. |
+| Trees: selected features | Original tree inputs plus the extra inputs enabled for this evaluation. |
+
+Use the two checkboxes under **Extra tree inputs**, then click **Run evaluation**:
+
+- **Extra discharge history:** Add measured discharge **2, 3, and 7 days ago**.
+  Yesterday's measured discharge is already included.
+- **Remaining snow (SWE):** Add **yesterday's end-of-day, area-weighted catchment SWE**
+  from the saved snowpack calculation, representing snow remaining at the start of today.
+
+Both options are checked initially. Try either, both, or neither; with neither checked only
+the original models run. The chart and score table label the selected configuration
+(`Trees: history`, `Trees: SWE`, or `Trees: history + SWE`). Changing checkboxes does not
+retrain or relabel existing results. No discharge-change features, saturation model, or
+snowpack calibration are added.
+
+Water features are means for lag bins **0, 1–2, 3–6, 7–13, and 14–29 days**. Routing response
+plots show the fitted response to a 1 mm rain or melt input, including its autoregressive tail,
+through day 89. These are empirical associations, not causal attributions, physical runoff
+fractions, or a mass-conserving catchment model. Tree settings are fixed (100 iterations,
+depth 3, at most 8 leaves, minimum 20 samples per leaf, L2 regularization 1, seed 0);
+there is no random early-stopping split or tuning against held-out years.
+
+Evaluation defaults to the **latest five eligible test years**; **All eligible years** is
+also available. If fewer than five qualify, the UI shows the actual count. Changing the
+selector alone does not run evaluation; click **Run evaluation** to apply it.
+Each fold trains on **all eligible earlier days**, not just the selected five years, and
+tests the next complete **August 1–July 31 calendar year**, requiring at least
+**600 eligible earlier training days**. Earlier test years enter the training set for later
+folds, as they would have been available then. The scores are labeled
+**One-day estimates using observed weather**.
+Partial first/last calendar years are not tested. Missing discharge is never filled; dates
+without today's and yesterday's discharge or complete 30-day rain/melt inputs are excluded
+from **every** model's scoring. Calendar gaps are preserved before lagging. Test years can
+still contain missing days: the coverage table reports eligible and excluded days per fold.
+Enabled extra inputs also determine eligibility: missing historical flow or yesterday's SWE
+is never filled. All models in a run use the same eligible training and test days, including
+the original trees and persistence, so comparisons are paired. Disabling an extra input
+removes its missing-data restriction. Different configurations can therefore have different
+coverage; compare day counts when comparing separate runs.
+
+The page starts with **What is this model doing?**, a plain-language introduction to river
+flow, decision trees, discharge history, and the difference between stored snow (SWE) and
+daily melt. **Meet the models** gives each model a one-line explanation.
+
+**Did the extra inputs help?** summarizes the recorded run: tested inputs, actual test dates
+and day count, error changes, yearly consistency, and whether yesterday's flow still wins
+at low flow. It names different winners when MAE and RMSE disagree. The summary describes
+the whole run, regardless of the selected chart year or score breakdown; it never infers
+separate effects of history and SWE from a run that enables both.
+
+The main table shows **Average daily error (MAE)** and **Large-error score (RMSE)** in m³/s,
+plus **Average error reduction vs. yesterday (%)** and **vs. original (%)**. These percentages
+are `100 × (1 − model MAE / reference MAE)`: +20% means 20% less average error, not a 20%
+chance of a correct prediction. Negative percentages mean worse; self-comparisons and
+undefined percentages are shown as a dash. Lower MAE and RMSE are better; RMSE emphasizes
+large misses but is not the maximum miss. Neither gives a bound on individual errors.
+
+**More about these scores** explains the terms and contains signed bias (estimated minus
+observed), NSE, and precipitation-substitution counts. The routing chart is under **Routing
+response (technical)** and explicitly describes the routing model, not the boosted trees.
+Choose overall, yearly, seasonal, or flow-level scores. Low/medium/high
+flow classes use each fold's earlier training-discharge tertiles. Seasonal and flow-level
+breakdowns should be reviewed alongside overall scores so spring peaks do not hide low-flow
+errors. The chart and routing response selector browse only held-out results; browsing never
+re-trains.
+
+Days with missing precipitation assumed zero in any of the 30 lag days are retained but flagged
+in the chart and counted in scores. This flag cannot capture longer-lasting effects on modeled
+snow storage. Precipitation remains missing in stored observations. Evaluation results, source
+fingerprints, library versions, snow settings, and training windows live in **browser memory
+only** until page reload. Evaluation does not write to DuckDB, replace the saved final model,
+or recalculate snowpack; failed evaluation preserves previous browser results. Data updates
+flag previous results stale rather than retraining.
+
+#### Final model: fit on all available years
+
+After evaluating current inputs, select **Rain/melt routing**, **Trees: original**, or
+**Trees: selected features** under
+**Final model**, then click **Fit on all available years**. This separate fit uses **every
+eligible day**, including former test years and partial first/last years; it does not reserve
+years or shorten training to the evaluation period. At least 600 eligible days are required.
+Changed inputs require a fresh evaluation before fitting through the UI.
+Selected-feature trees use the feature settings recorded in the last successful evaluation,
+not any checkbox edits made afterward. Selecting them requires an evaluation with at least
+one extra input enabled. The saved model records the exact feature list and settings;
+the final fit uses every day eligible for that selected model.
+
+The fitted model and provenance are saved together in DuckDB's `discharge_models` table.
+A successful fit replaces the previous final model; failures leave it intact. The UI shows
+the saved model type, fitting time, eligible training date range, day counts, and whether it
+is current or stale. It remains visible after a page reload or app restart. No observed data
+or snowpack values are changed, and saving never replaces the held-out scores with training
+scores. There are deliberately no independent accuracy scores for this all-data fit.
+
+Artifacts are **trusted local Python pickle objects**, not an upload/export format.
+Only restore models generated by this app from a trusted local database. Model format and
+library-version compatibility are checked before loading; refit after incompatible upgrades.
+Forecast generation, forecast archiving, and multi-day replay are not part of this workflow.
+
+**These are retrospective daily estimates, not live forecasts.** Each tested day receives
+yesterday's actual measured flow and today's historical rain/melt. Validation is conditional
+on the saved snowpack inputs: upstream temperature preparation can use later observations,
+and snow settings are not refitted inside the folds. Tuning snow settings against held-out
+discharge invalidates score independence. Full end-to-end operational validation and
+weather-driven multi-day forecasting are separate future work.
+Because the recent five years have already been inspected, repeated feature comparisons
+on them are exploratory, not a new independent test. Use **All eligible years** for a broader
+check before choosing a configuration to fit on all data.
 
 ## Development
 

@@ -4,7 +4,16 @@ from __future__ import annotations
 
 from dash import Dash, dcc, html
 
-from kalix.app import data_page, forecast_page, models_page, prep_page, refresh, snow_page, viewer
+from kalix.app import (
+    data_page,
+    discharge_page,
+    forecast_page,
+    models_page,
+    prep_page,
+    refresh,
+    snow_page,
+    viewer,
+)
 from kalix.app.data_jobs import DataJobs
 from kalix.context import AppContext
 
@@ -73,6 +82,16 @@ header p { margin:2px 0 0; color:var(--muted); font-size:13px; }
 .error { color:#b42318; } .notice { color:var(--muted); font-size:13px; }
 .log { background:#fff; border:1px solid var(--line); border-radius:6px; padding:8px;
        font-size:12px; white-space:pre-wrap; min-height:1em; }
+.discharge-guide { padding:0 6px 12px; }
+.discharge-guide p { max-width:100ch; }
+.discharge-guide dd, .discharge-score-tables dd { margin-bottom:10px; }
+.discharge-takeaway { background:#eff6ff; border:1px solid #b4d2ff; border-radius:8px;
+                      padding:4px 14px; margin-bottom:16px; }
+.discharge-score-tables { margin-bottom:18px; }
+.discharge-score-tables th { white-space:normal; min-width:90px; max-width:180px; }
+.discharge-score-tables details, .discharge-guide details { margin-top:12px; }
+.score-better { color:#147447; } .score-worse { color:#b42318; }
+summary { cursor:pointer; }
 button { padding:6px 12px; border:1px solid var(--line); background:#fff; border-radius:6px;
          cursor:pointer; }
 button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
@@ -154,6 +173,11 @@ def create_app(context: AppContext) -> Dash:
                             value="snow",
                             children=snow_page.layout(context),
                         ),
+                        dcc.Tab(
+                            label="Discharge Model",
+                            value="discharge",
+                            children=discharge_page.layout(context),
+                        ),
                         dcc.Tab(label="Data", value="data", children=data_page.layout(context)),
                     ],
                 ),
@@ -169,6 +193,7 @@ def create_app(context: AppContext) -> Dash:
     models_page.register(app, context)
     forecast_page.register(app, context, jobs)
     snow_page.register(app, context, jobs)
+    discharge_page.register(app, context, jobs)
     jobs.register(app)
     refresh.register(app, context, jobs)
     prep_page.register(app, context, jobs)

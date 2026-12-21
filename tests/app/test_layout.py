@@ -17,6 +17,7 @@ def test_app_layout_has_expected_tabs_and_viewer_controls(context):
     assert [tab.label for tab in tabs] == [
         "Chart Viewer",
         "Catchment Snowpack",
+        "Discharge Model",
         "Data",
     ]
     subtabs = tabs[0].children
@@ -41,7 +42,8 @@ def test_app_layout_has_expected_tabs_and_viewer_controls(context):
     assert forecast.value == "forecast"
     assert forecast.children.className == "page single"
     assert forecast.children.children.className == "output"
-    data_subtabs = tabs[2].children.children[0]
+    data_tab = next(tab for tab in tabs if tab.value == "data")
+    data_subtabs = data_tab.children.children[0]
     assert data_subtabs.id == "data-subtabs"
     assert data_subtabs.value == "data-stations"
     assert [tab.label for tab in data_subtabs.children] == [
@@ -207,7 +209,7 @@ def test_app_layout_is_rebuilt_per_page_load_with_current_window(synced):
     assert callable(app.layout)
     for start in (START, END):
         synced.store.write_window(start, END)
-        data_tab = app.layout().children[1].children[2]
+        data_tab = next(tab for tab in app.layout().children[1].children if tab.value == "data")
         subtabs = data_tab.children.children[0]
         history = subtabs.children[0].children[4]
         assert history.children.className == "table-wrap"

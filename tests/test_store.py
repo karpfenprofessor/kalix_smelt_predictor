@@ -204,7 +204,8 @@ def test_version_one_database_is_migrated_in_place(tmp_path):
         assert store.stations().iloc[0]["owner"] == "SMHI"
     with TimeSeriesStore(path) as store:  # reopening is a no-op
         assert store.stations().iloc[0]["owner"] == "SMHI"
-        assert store._con.execute("SELECT version FROM schema_version").fetchone()[0] == 11
+        assert store._con.execute("SELECT version FROM schema_version").fetchone()[0] == 12
+        assert store.discharge_model_metadata() is None
 
 
 def test_preparation_window_round_trip(store):

@@ -32,7 +32,7 @@ from kalix.core.models import (
     validate_observations,
 )
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 
 class StoreLockedError(RuntimeError):
@@ -937,6 +937,31 @@ class TimeSeriesStore:
 
     def preparation_models(self) -> pd.DataFrame:
         return self._query("SELECT * FROM preparation_models ORDER BY series_id")
+
+    def replace_discharge_model(self, artifact: bytes, metadata: dict) -> None:
+        """Replace one locally generated artifact and its provenance in a single statement."""
+        if not isinstance(artifact, bytes) or not artifact:
+            raise ValueError("A nonempty discharge model artifact is required.")
+        with self._lock:
+            self._con.execute(
+                "INSERT OR REPLACE INTO discharge_models VALUES (1, ?, ?, ?)",
+                [_now(), json.dumps(metadata, allow_nan=False), artifact],
+            )
+
+    def discharge_model_metadata(self) -> dict | None:
+        """Inspect status without loading or deserializing the model artifact."""
+        frame = self._query("SELECT fitted_at, metadata FROM discharge_models WHERE id = 1")
+        if frame.empty:
+            return None
+        return {"fitted_at": str(frame.at[0, "fitted_at"]), **json.loads(frame.at[0, "metadata"])}
+
+    def read_discharge_model(self) -> tuple[bytes, dict] | None:
+        """Read a consistent pair of artifact bytes and provenance from the trusted local DB."""
+        with self._lock:
+            row = self._con.execute(
+                "SELECT artifact, metadata FROM discharge_models WHERE id = 1"
+            ).fetchone()
+        return (bytes(row[0]), json.loads(row[1])) if row else None
 
     def preparation_summary(self) -> pd.DataFrame:
         return self._query("SELECT * FROM preparation_summary ORDER BY series_id")

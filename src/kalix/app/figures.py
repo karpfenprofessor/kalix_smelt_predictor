@@ -11,6 +11,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 from kalix.analysis.coverage import Gap, gap_intervals
+from kalix.analysis.discharge import MODEL_NAMES
 
 UNIT_QUANTITIES = {"°C": "Temperature", "mm": "Precipitation", "m³/s": "Discharge"}
 PALETTE = ["#2a6fdb", "#e07b39", "#2e9e6a", "#b4489c", "#7d6b3a", "#d64545", "#3fa7b5"]
@@ -34,6 +35,114 @@ def empty_figure(message: str) -> go.Figure:
     )
     figure.update_layout(
         xaxis={"visible": False}, yaxis={"visible": False}, template="plotly_white", height=360
+    )
+    return figure
+
+
+def discharge_model_figure(
+    frame: pd.DataFrame, year: int | None, *, selected_tree_label: str | None = None
+) -> go.Figure:
+    """Held-out daily estimates with calendar gaps, plus aligned historical forcing."""
+    if frame.empty or year is None:
+        return empty_figure("Run evaluation to view held-out discharge estimates.")
+    start, end = pd.Timestamp(year, 8, 1), pd.Timestamp(year + 1, 7, 31)
+    data = frame.reindex(pd.date_range(start, end))
+    figure = make_subplots(
+        rows=2, cols=1, shared_xaxes=True, row_heights=[0.7, 0.3], vertical_spacing=0.07
+    )
+    for column, label, color in [
+        ("discharge_m3_s", "Observed discharge", "#1d2330"),
+        *[
+            (
+                model,
+                selected_tree_label if model == "trees_selected" and selected_tree_label else label,
+                PALETTE[i],
+            )
+            for i, (model, label) in enumerate(MODEL_NAMES.items())
+            if model in frame.columns
+        ],
+    ]:
+        figure.add_trace(
+            go.Scatter(
+                x=data.index,
+                y=data[column],
+                name=label,
+                mode="lines",
+                connectgaps=False,
+                line={"color": color, "dash": "dot" if column == "persistence" else "solid"},
+                hovertemplate="%{x|%Y-%m-%d}<br>%{y:.2f} m³/s<extra>%{fullData.name}</extra>",
+            ),
+            row=1,
+            col=1,
+        )
+    for column, label, color in [
+        ("rain_mm", "Rain", "#2a6fdb"),
+        ("melt_mm", "Snowmelt", "#e07b39"),
+    ]:
+        figure.add_trace(
+            go.Bar(
+                x=data.index,
+                y=data[column],
+                name=label,
+                marker_color=color,
+                hovertemplate="%{x|%Y-%m-%d}<br>%{y:.2f} mm/day<extra>%{fullData.name}</extra>",
+            ),
+            row=2,
+            col=1,
+        )
+    affected = data.loc[data.precipitation_affected.eq(True)]
+    figure.add_trace(
+        go.Scatter(
+            x=affected.index,
+            y=affected.discharge_m3_s,
+            mode="markers",
+            marker={"symbol": "circle-open", "size": 7, "color": "#b42318"},
+            name="Zero-assumed precipitation in 30-day inputs",
+            hovertemplate="%{x|%Y-%m-%d}<br>Input includes missing precipitation<extra></extra>",
+        ),
+        row=1,
+        col=1,
+    )
+    figure.update_layout(
+        title=f"Held-out discharge estimates · {year}–{year + 1}",
+        template="plotly_white",
+        height=650,
+        barmode="stack",
+        legend={"orientation": "h", "y": -0.15},
+        margin={"b": 140},
+    )
+    figure.update_yaxes(title_text="Discharge [m³/s]", row=1, col=1)
+    figure.update_yaxes(title_text="Water [mm/day]", row=2, col=1)
+    figure.update_xaxes(range=[start, end])
+    return figure
+
+
+def discharge_response_figure(frame: pd.DataFrame, year: int | None) -> go.Figure:
+    """Fold-specific empirical 1 mm response including fitted flow persistence."""
+    if frame.empty or year is None:
+        return empty_figure("Run evaluation to inspect the fitted routing responses.")
+    data = frame.loc[frame.winter_start_year.eq(year)]
+    figure = go.Figure()
+    for source, color in (("rain", "#2a6fdb"), ("melt", "#e07b39")):
+        response = data.loc[data.source.eq(source)]
+        figure.add_trace(
+            go.Scatter(
+                x=response.lag,
+                y=response.response,
+                name=source.title(),
+                mode="lines",
+                line={"color": color},
+                hovertemplate=(
+                    "Lag %{x} days<br>%{y:.3f} m³/s per mm<extra>%{fullData.name}</extra>"
+                ),
+            )
+        )
+    figure.update_layout(
+        title=f"Routing response fitted before August {year}",
+        template="plotly_white",
+        height=330,
+        xaxis_title="Days after a 1 mm rain or melt input",
+        yaxis_title="Fitted response [m³/s per mm]",
     )
     return figure
 
